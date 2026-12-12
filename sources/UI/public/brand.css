@@ -1,0 +1,78 @@
+@font-face {
+  font-family: 'Funnel Display';
+  font-weight: 400 700;
+  src: url('/fonts/funnel-display.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Funnel Sans';
+  font-weight: 400 600;
+  src: url('/fonts/funnel-sans.woff2') format('woff2');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'DM Mono';
+  src: url('/fonts/dm-mono.woff2') format('woff2');
+  font-display: swap;
+}
+:root {
+  --p-bg: #fafbfc;
+  --p-surface: #edf1f7;
+  --p-ink: #0b1220;
+  --p-muted: #506075;
+  --p-accent: #2456d6;
+  --p-accent-ink: #fafbfc;
+  --p-action: #2456d6;
+  --p-action-ink: #fafbfc;
+  --p-inv-bg: #0b1220;
+  --p-inv-surface: #181f2d;
+  --p-inv-ink: #fafbfc;
+  --p-inv-muted: #9599a1;
+  --p-inv-accent: #fafbfc;
+  --p-inv-accent-ink: #0b1220;
+  --p-inv-action: #fafbfc;
+  --p-inv-action-ink: #0b1220;
+  --font-display: 'Funnel Display', system-ui, sans-serif;
+  --font-text: 'Funnel Sans', system-ui, sans-serif;
+  --font-mono:
+    'DM Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --display-weight: 400;
+  --display-tracking: -0.03em;
+  --display-tracking-xl: -0.04em;
+  --ly-scale: 0.98;
+}
+body {
+  margin: 0;
+  color: var(--p-ink);
+  background: var(--p-bg);
+  font-family: var(--font-text);
+  -webkit-font-smoothing: antialiased;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+.kf-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--p-ink);
+  font: 600 23px/1 var(--font-display);
+  letter-spacing: -0.045em;
+  white-space: nowrap;
+}
+.kf-logo img {
+  width: 1.45em;
+  height: 1.45em;
+}
+:focus-visible {
+  outline: 2px solid var(--p-action);
+  outline-offset: 3px;
+}

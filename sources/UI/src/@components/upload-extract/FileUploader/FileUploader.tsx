@@ -5,27 +5,19 @@ import "./FileUploader.scss";
 import FolderDropZone from "./FolderDropZone";
 
 interface FileUploaderProps {
-  isProcessing: boolean;
-  onExtractionStarted: (
-    taskId: string,
-    file: { name: string; type: string; size: number },
-  ) => void;
   showNotification: (
     message: string,
     type: "success" | "error" | "info",
   ) => void;
 }
 
-const FileUploader: React.FC<FileUploaderProps> = ({
-  isProcessing: _isProcessing,
-  onExtractionStarted: _onExtractionStarted,
-  showNotification,
-}) => {
+const FileUploader: React.FC<FileUploaderProps> = ({ showNotification }) => {
+  const [zipProgress, setZipProgress] = useState<number | null>(null);
   const [inputUrl, setInputUrl] = useState("");
   const [inputToken, setInputToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [activeTab, setActiveTab] = useState<"github" | "local">("github");
-  const { addRepo } = useRepos();
+  const { addRepo, addArchive } = useRepos();
 
   const handleAdd = () => {
     const result = addRepo(inputUrl, inputToken);
@@ -42,28 +34,24 @@ const FileUploader: React.FC<FileUploaderProps> = ({
   };
 
   const handleFolderZipReady = useCallback(
-    async (_blob: Blob, name: string, _sizeBytes: number) => {
-      const displayName = name + "/";
-      const result = addRepo(displayName);
+    (blob: Blob, name: string) => {
+      setZipProgress(null);
+      const result = addArchive(name, blob);
       if (!result.ok) {
         showNotification(result.error, "error");
         return;
       }
       showNotification(
-        `Folder "${name}" added to queue. Use Extract All to start.`,
+        `Added ${name} to the queue. ${blob.size > 150 * 1024 * 1024 ? "This archive is over 150 MB. " : ""}Choose Extract to upload.`,
         "info",
       );
     },
-    [addRepo, showNotification],
+    [addArchive, showNotification],
   );
-
-  const handleFolderProgress = useCallback(() => {
-    // Folder upload XHR deferred — see RepoExplorer.startExtraction for the GitHub path.
-  }, []);
 
   return (
     <div className="repo-extractor">
-      <div className="repo-tabs" role="tablist">
+      <div className="repo-tabs" role="tablist" aria-label="Source type">
         <button
           role="tab"
           aria-selected={activeTab === "github"}
@@ -83,20 +71,32 @@ const FileUploader: React.FC<FileUploaderProps> = ({
       </div>
 
       {activeTab === "local" ? (
-        <FolderDropZone
-          onZipReady={handleFolderZipReady}
-          onProgress={handleFolderProgress}
-          onError={(msg) => showNotification(msg, "error")}
-        />
+        <>
+          <FolderDropZone
+            onZipReady={handleFolderZipReady}
+            onProgress={(phase, value) => {
+              if (phase === "zipping") setZipProgress(value);
+            }}
+            onError={(msg) => {
+              setZipProgress(null);
+              showNotification(msg, "error");
+            }}
+          />
+          {zipProgress !== null && (
+            <p role="status">Preparing archive… {zipProgress}%</p>
+          )}
+        </>
       ) : (
         <div className="url-input-section">
+          <label htmlFor="source-url">Repository URL</label>
           <div className="url-input-row">
             <div className="url-input-wrapper">
               <Github size={18} className="url-input-icon" />
               <input
+                id="source-url"
                 type="url"
                 className="url-input"
-                placeholder="https://github.com/owner/repo or https://gitlab.example.com/group/repo"
+                placeholder="https://github.com/owner/repo"
                 value={inputUrl}
                 onChange={(e) => setInputUrl(e.target.value)}
                 onKeyDown={handleKeyDown}
@@ -107,13 +107,17 @@ const FileUploader: React.FC<FileUploaderProps> = ({
               Add
             </button>
           </div>
+          <label htmlFor="source-token">
+            Access token <span>· Optional for public repositories</span>
+          </label>
           <div className="token-input-row">
             <div className="url-input-wrapper token-input-wrapper">
               <Lock size={16} className="url-input-icon token-icon" />
               <input
+                id="source-token"
                 type={showToken ? "text" : "password"}
                 className="url-input token-input"
-                placeholder="Access token (optional — for private repos)"
+                placeholder="Private repository token"
                 value={inputToken}
                 onChange={(e) => setInputToken(e.target.value)}
                 onKeyDown={handleKeyDown}

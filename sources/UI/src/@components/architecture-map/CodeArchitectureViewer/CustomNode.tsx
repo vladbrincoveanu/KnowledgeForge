@@ -22,6 +22,7 @@ interface CustomNodeProps {
     isExternal?: boolean;
     decorators?: string[];
     containerMeta?: ContainerMeta;
+    attributes?: { isGhostExternal?: boolean };
     decision_mode?: string;
   };
 }
@@ -252,7 +253,9 @@ const CustomNode: React.FC<CustomNodeProps> = ({ data }) => {
       <div className="node-content">
         <div className="node-name" title={data.label}>
           {formatLabel(data.label)}
-          <EnrichmentBadge decisionMode={data.decision_mode} />
+          {data.decision_mode && (
+            <EnrichmentBadge decisionMode={data.decision_mode} />
+          )}
         </div>
         {data.isExternal && (
           <div className="node-badge external-badge">External</div>

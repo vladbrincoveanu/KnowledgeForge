@@ -13,9 +13,11 @@ const Notification: React.FC<NotificationProps> = ({
   onClose,
 }) => {
   return (
-    <div className={`notification ${type}`}>
+    <div role="status" className={`notification ${type}`}>
       <p>{message}</p>
-      <button onClick={onClose}>&times;</button>
+      <button aria-label="Close notification" onClick={onClose}>
+        &times;
+      </button>
     </div>
   );
 };

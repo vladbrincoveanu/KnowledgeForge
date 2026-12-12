@@ -4,7 +4,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as matchers from "@testing-library/jest-dom/matchers";
 import { render, cleanup, act } from "@testing-library/react";
-import { RepoProvider, useRepos, RepoEntry } from "./RepoProvider";
+import { RepoProvider, useRepos } from "./RepoProvider";
 import { codeArchitectureAPI, wsService } from "@/services/api";
 
 expect.extend(matchers);
@@ -12,6 +12,7 @@ expect.extend(matchers);
 vi.mock("@/services/api", () => ({
   codeArchitectureAPI: {
     extractFromGitHub: vi.fn(),
+    uploadRepository: vi.fn(),
     getExtractionStatus: vi.fn(),
   },
   wsService: {
@@ -126,8 +127,19 @@ describe("RepoProvider — addRepo", () => {
 
   it("accepts gitlab URL with /group/subgroup/repo", () => {
     const { getApi } = renderWithProvider();
-    const result = getApi().addRepo("https://gitlab.tuwien.ac.at/ai/monorepo");
-    expect(result).toEqual({ ok: true });
+    act(() => {
+      expect(
+        getApi().addRepo("https://gitlab.tuwien.ac.at/ai/monorepo"),
+      ).toEqual({ ok: true });
+    });
+  });
+
+  it("rejects repository links containing credentials", () => {
+    const { getApi } = renderWithProvider();
+    expect(getApi().addRepo("https://user:token@github.com/org/shop").ok).toBe(
+      false,
+    );
+    expect(getApi().repos).toEqual([]);
   });
 
   it("supports multiple repos", () => {
@@ -186,6 +198,27 @@ describe("RepoProvider — startExtraction", () => {
     vi.clearAllMocks();
   });
   afterEach(() => cleanup());
+
+  it("keeps a local archive in memory until extraction is requested", async () => {
+    const archive = new Blob(["project"], { type: "application/zip" });
+    vi.mocked(codeArchitectureAPI.uploadRepository).mockResolvedValue({
+      task_id: "local-1",
+      status: "pending",
+    });
+    const { getApi } = renderWithProvider();
+    act(() => getApi().addArchive("checkout", archive));
+    expect(codeArchitectureAPI.uploadRepository).not.toHaveBeenCalled();
+    await act(async () => {
+      await getApi().startExtraction("checkout/", false);
+    });
+    expect(codeArchitectureAPI.uploadRepository).toHaveBeenCalledWith(
+      "checkout",
+      archive,
+    );
+    expect(codeArchitectureAPI.extractFromGitHub).not.toHaveBeenCalled();
+    expect(getApi().isExtracting).toBe(true);
+    expect(getApi().repos[0].taskId).toBe("local-1");
+  });
 
   it("calls extractFromGitHub, updates repo to pending with taskId, returns taskId", async () => {
     (codeArchitectureAPI.extractFromGitHub as any).mockResolvedValue({

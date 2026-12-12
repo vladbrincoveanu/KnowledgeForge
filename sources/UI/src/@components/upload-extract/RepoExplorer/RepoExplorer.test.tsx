@@ -73,7 +73,7 @@ describe("RepoExplorer", () => {
   it("renders empty state when no repos", () => {
     renderExplorer();
     expect(
-      screen.getByText(/Add one or more repository URLs above/i),
+      screen.getByText(/No repositories queued/i),
     ).toBeInTheDocument();
   });
 

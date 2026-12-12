@@ -14,6 +14,8 @@ export interface EnhancedNodeRecommendation extends NodeRecommendation {
 interface NodeRecommendationListProps {
   recommendations: EnhancedNodeRecommendation[];
   selections: Record<string, NodeSelectionState>;
+  onSelectAll?: () => void;
+  onDeselectAll?: () => void;
   onToggle: (nodeId: string) => void;
   onUpdateSelection: (
     nodeId: string,
@@ -26,12 +28,16 @@ const NodeRecommendationList: React.FC<NodeRecommendationListProps> = ({
   recommendations,
   selections,
   onToggle,
+  onSelectAll,
+  onDeselectAll,
   onUpdateSelection,
   onEditToggle,
 }) => {
   return (
     <div className="node-recommendation-list">
       <h3>Node Recommendations</h3>
+      {onSelectAll && <button type="button" onClick={onSelectAll}>Select all</button>}
+      {onDeselectAll && <button type="button" onClick={onDeselectAll}>Clear selection</button>}
       {recommendations.length === 0 ? (
         <p>No node recommendations available.</p>
       ) : (

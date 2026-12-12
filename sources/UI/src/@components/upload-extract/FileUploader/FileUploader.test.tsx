@@ -39,11 +39,7 @@ const renderWithProvider = () => {
   let api!: ReturnType<typeof useRepos>;
   render(
     <RepoProvider>
-      <FileUploader
-        isProcessing={false}
-        onExtractionStarted={vi.fn()}
-        showNotification={vi.fn()}
-      />
+      <FileUploader showNotification={vi.fn()} />
       <Harness
         onReady={(a) => {
           api = a;
@@ -62,11 +58,7 @@ describe("FileUploader (refactored — input only)", () => {
   it("renders GitHub URL input by default", () => {
     render(
       <RepoProvider>
-        <FileUploader
-          isProcessing={false}
-          onExtractionStarted={vi.fn()}
-          showNotification={mockShowNotification}
-        />
+        <FileUploader showNotification={mockShowNotification} />
       </RepoProvider>,
     );
     expect(
@@ -94,11 +86,7 @@ describe("FileUploader (refactored — input only)", () => {
   it("switches to Local Folder tab", () => {
     render(
       <RepoProvider>
-        <FileUploader
-          isProcessing={false}
-          onExtractionStarted={vi.fn()}
-          showNotification={mockShowNotification}
-        />
+        <FileUploader showNotification={mockShowNotification} />
       </RepoProvider>,
     );
     fireEvent.click(screen.getByRole("tab", { name: /Local Folder/i }));

@@ -46,7 +46,7 @@ const RecommendationModal: React.FC<RecommendationModalProps> = ({
   >({});
   const [reviewNotes, setReviewNotes] = useState("");
   const [currentPhase, setCurrentPhase] = useState<
-    "nodes" | "edges" | "completed"
+    "nodes" | "nodes_completed" | "edges" | "completed"
   >("nodes");
   const [readyForEdges, setReadyForEdges] = useState(false);
 
@@ -368,7 +368,7 @@ const RecommendationModal: React.FC<RecommendationModalProps> = ({
                   <NodeRecommendationList
                     recommendations={recommendations.node_recommendations}
                     selections={nodeSelections}
-                    onNodeToggle={handleNodeToggle}
+                    onToggle={handleNodeToggle}
                     onUpdateSelection={(nodeId, update) =>
                       setNodeSelections((prev) => ({
                         ...prev,
@@ -426,8 +426,8 @@ const RecommendationModal: React.FC<RecommendationModalProps> = ({
                       }))
                     }
                     nodeLookup={nodeLookup}
-                    onSelectAll={() => handleSelectAllEdges(true)}
-                    onDeselectAll={() => handleSelectAllEdges(false)}
+                    onSelectAll={handleSelectAllEdges}
+                    onDeselectAll={handleDeselectAllEdges}
                   />
                 )}
                 <div className="review-notes">

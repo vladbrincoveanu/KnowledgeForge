@@ -14,7 +14,7 @@ export default function ArchitectureHeader({
   return (
     <div className="viewer-header">
       <div className="header-content">
-        <h2>Architecture Context</h2>
+        <h1>Architecture map</h1>
       </div>
       <div className="header-stats">
         <div className="header-stat">
@@ -27,7 +27,7 @@ export default function ArchitectureHeader({
         </div>
         <div className="header-stat">
           <span className="header-stat-value">{avgConnections}</span>
-          <span className="header-stat-label">Avg Connections</span>
+          <span className="header-stat-label">Avg. connections</span>
         </div>
       </div>
     </div>

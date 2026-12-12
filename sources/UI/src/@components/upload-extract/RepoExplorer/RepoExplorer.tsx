@@ -28,15 +28,15 @@ const statusConfig: Record<
   { icon: JSX.Element; color: string; label: string }
 > = {
   idle: { icon: <Clock size={14} />, color: "#6c757d", label: "Ready" },
-  pending: { icon: <Clock size={14} />, color: "#ffc107", label: "Queued" },
+  pending: { icon: <Clock size={14} />, color: "#8a5906", label: "Queued" },
   scanning: {
     icon: <Loader size={14} className="spin" />,
-    color: "#007bff",
+    color: "#2456d6",
     label: "Scanning",
   },
   completed: {
     icon: <CheckCircle size={14} />,
-    color: "#28a745",
+    color: "#137346",
     label: "Done",
   },
   failed: {
@@ -46,12 +46,12 @@ const statusConfig: Record<
   },
   zipping: {
     icon: <Loader size={14} className="spin" />,
-    color: "#6610f2",
+    color: "#2456d6",
     label: "Zipping",
   },
   uploading: {
     icon: <Loader size={14} className="spin" />,
-    color: "#007bff",
+    color: "#2456d6",
     label: "Uploading",
   },
 };
@@ -76,14 +76,15 @@ const RepoExplorer: React.FC<RepoExplorerProps> = ({ onExtractionStarted }) => {
     const idleRepos = repos.filter(
       (r) => r.status === "idle" || r.status === "failed",
     );
-    const append = appendMode;
+    let append = appendMode;
     for (const repo of idleRepos) {
       const taskId = await startExtraction(repo.url, append);
+      if (taskId) append = true;
       if (taskId && onExtractionStarted) {
         onExtractionStarted(taskId, {
           name: repo.url,
-          type: "github",
-          size: 0,
+          type: repo.archive ? "zip" : "github",
+          size: repo.archive?.size ?? 0,
         });
       }
     }
@@ -227,31 +228,34 @@ const RepoExplorer: React.FC<RepoExplorerProps> = ({ onExtractionStarted }) => {
       {repos.length === 0 && (
         <div className="empty-state">
           <Github size={48} className="empty-state__icon" />
-          <p>Add one or more repository URLs above</p>
+          <p>No repositories queued</p>
           <p className="empty-state__hint">
-            Each repo will be cloned, scanned, and added to the architecture
-            graph
+            Add a repository or drop its URL here to prepare it for extraction.
           </p>
         </div>
       )}
 
       {repos.length > 0 && (
         <div className="repo-actions">
-          <label className="append-toggle">
-            <input
-              type="checkbox"
-              checked={appendMode}
-              onChange={(e) => setAppendMode(e.target.checked)}
-              disabled={isExtracting}
-            />
-            Add to existing graph data
-          </label>
+          {repos.some((repo) => !repo.archive) && (
+            <label className="append-toggle">
+              <input
+                type="checkbox"
+                checked={appendMode}
+                onChange={(e) => setAppendMode(e.target.checked)}
+              />
+              Add to existing graph data
+            </label>
+          )}
+          {repos.some((repo) => repo.archive) && (
+            <small>Local archives are added to the existing graph.</small>
+          )}
           <button
             className="btn-extract"
             onClick={extractAll}
-            disabled={isExtracting || idleCount === 0}
+            disabled={idleCount === 0}
           >
-            {isExtracting ? (
+            {isExtracting && idleCount === 0 ? (
               <>
                 <Loader size={16} className="spin" /> Extracting...
               </>

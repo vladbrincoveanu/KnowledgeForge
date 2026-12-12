@@ -56,7 +56,7 @@ describe("FolderDropZone", () => {
     expect(onError).toHaveBeenCalledWith(expect.stringMatching(/no files/i));
   });
 
-  it("excludes node_modules from zip entries", async () => {
+  it("excludes dependencies and environment files from zip entries", async () => {
     const { zip } = await import("fflate");
     render(
       <FolderDropZone
@@ -77,6 +77,8 @@ describe("FolderDropZone", () => {
 
     const files = [
       makeFile("project/src/index.ts"),
+      makeFile("project/.env"),
+      makeFile("project/subdir/.env.local"),
       makeFile("project/node_modules/react/index.js"),
     ];
 
@@ -93,7 +95,7 @@ describe("FolderDropZone", () => {
     await vi.waitFor(() => expect(zip).toHaveBeenCalled());
 
     const [zipEntries] = (zip as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(Object.keys(zipEntries)).toContain("src/index.ts");
+    expect(Object.keys(zipEntries)).toEqual(["src/index.ts"]);
     expect(Object.keys(zipEntries).join(",")).not.toContain("node_modules");
   });
 

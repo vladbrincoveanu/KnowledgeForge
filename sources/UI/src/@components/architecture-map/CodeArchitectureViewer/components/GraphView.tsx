@@ -32,16 +32,16 @@ export default function GraphView({
 }: GraphViewProps) {
   if (nodes.length === 0) {
     return (
-      <main className="graph-container">
+      <section aria-label="Architecture diagram" className="graph-container">
         <div className="empty-state">
           <p>No entities match the current filters</p>
         </div>
-      </main>
+      </section>
     );
   }
 
   return (
-    <main className="graph-container">
+    <section aria-label="Architecture diagram" className="graph-container">
       <div style={{ width: "100%", height: "100%", minHeight: 0 }}>
         <ReactFlow
           key={`${selectedLevel}-${nodes.length}-${edges.length}`}
@@ -55,8 +55,9 @@ export default function GraphView({
           edgeTypes={edgeTypes}
           elementsSelectable
           edgesFocusable
-          fitView={false}
-          attributionPosition="bottom-left"
+          fitView
+          fitViewOptions={{ padding: 0.1, minZoom: 0.1, maxZoom: 2 }}
+          attributionPosition="bottom-right"
           minZoom={0.1}
           maxZoom={2.5}
         >
@@ -69,6 +70,6 @@ export default function GraphView({
           <Controls />
         </ReactFlow>
       </div>
-    </main>
+    </section>
   );
 }

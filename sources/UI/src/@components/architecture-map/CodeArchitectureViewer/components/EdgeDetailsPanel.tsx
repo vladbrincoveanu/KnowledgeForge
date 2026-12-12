@@ -37,6 +37,7 @@ export default function EdgeDetailsPanel({
   ) : null;
 
   useEffect(() => {
+    if (!chatMessages.length && !isChatLoading) return;
     if (typeof chatEndRef.current?.scrollIntoView === "function") {
       chatEndRef.current.scrollIntoView({ block: "end" });
     }

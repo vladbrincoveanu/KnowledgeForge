@@ -27,7 +27,9 @@ export interface Relationship {
 // Task and status interfaces
 export interface TaskStatus {
   task_id: string;
-  status: "pending" | "running" | "completed" | "failed";
+  status: "pending" | "scanning" | "running" | "completed" | "failed";
+  containers_count?: number;
+  components_count?: number;
   progress?: number;
   message?: string;
   error?: string;

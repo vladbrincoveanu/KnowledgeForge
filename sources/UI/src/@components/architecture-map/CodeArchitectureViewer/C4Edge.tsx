@@ -9,10 +9,10 @@ import {
 import { getC4EdgeGeometry } from "./c4EdgeGeometry";
 
 const EDGE_COLORS: Record<string, string> = {
-  uses: "#6366f1",
+  uses: "#2456d6",
   calls: "#10b981",
   async: "#f59e0b",
-  contains: "#8b5cf6",
+  contains: "#1c7791",
   depends: "#ec4899",
   triggers: "#14b8a6",
 };
@@ -54,7 +54,7 @@ const C4Edge = ({
     labelPlacement,
   });
 
-  const [edgePath] = getSmoothStepPath({
+  const [defaultPath] = getSmoothStepPath({
     sourceX,
     sourceY: sourceY + geometry.sourceYOffset,
     targetX,
@@ -64,6 +64,10 @@ const C4Edge = ({
     borderRadius: 0,
   });
 
+  const edgePath =
+    data?.columnRoute && targetX > sourceX + 60
+      ? `M${sourceX} ${sourceY}H${targetX - 36}V${targetY}H${targetX}`
+      : defaultPath;
   const protocol = data?.protocol as string | undefined;
   const description =
     typeof data?.description === "string" ? data.description.trim() : undefined;
@@ -85,36 +89,42 @@ const C4Edge = ({
 
   return (
     <>
-      <BaseEdge
-        id={id}
-        path={edgePath}
-        markerEnd={markerEnd}
-        interactionWidth={interactionWidth ?? 20}
-        style={{
-          stroke: "rgba(248, 250, 252, 0.96)",
-          strokeWidth: 8,
-          strokeLinecap: "round",
-          strokeLinejoin: "round",
-        }}
-        className="c4-edge-halo"
-      />
-      <BaseEdge
-        id={`${id}-foreground`}
-        path={edgePath}
-        markerEnd={markerEnd}
-        interactionWidth={interactionWidth ?? 20}
-        style={{
-          stroke: edgeColor,
-          strokeOpacity: 0.78,
-          strokeWidth: 2.4,
-          strokeLinecap: "round",
-          strokeLinejoin: "round",
-          cursor: "pointer",
-          transition:
-            "stroke 0.2s ease, stroke-width 0.2s ease, stroke-opacity 0.2s ease",
-        }}
+      <g className="c4-edge-halo">
+        <BaseEdge
+          id={id}
+          path={edgePath}
+          markerEnd={markerEnd}
+          interactionWidth={interactionWidth ?? 20}
+          style={{
+            stroke: "rgba(248, 250, 252, 0.96)",
+            strokeWidth: 8,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+          }}
+        />
+      </g>
+      <g
         className="c4-edge-line"
-      />
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+      >
+        <BaseEdge
+          id={`${id}-foreground`}
+          path={edgePath}
+          markerEnd={markerEnd}
+          interactionWidth={interactionWidth ?? 20}
+          style={{
+            stroke: edgeColor,
+            strokeOpacity: 0.78,
+            strokeWidth: 2.4,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+            cursor: "pointer",
+            transition:
+              "stroke 0.2s ease, stroke-width 0.2s ease, stroke-opacity 0.2s ease",
+          }}
+        />
+      </g>
       {showLabel ? (
         <EdgeLabelRenderer>
           <div

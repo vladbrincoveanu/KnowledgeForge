@@ -44,7 +44,7 @@ interface MetricsBarProps {
 
 const AVAILABLE_LEVELS = [
   { key: "portfolio_level", label: "Portfolio", color: "#f59e0b" },
-  { key: "context_level", label: "Context", color: "#8b5cf6" },
+  { key: "context_level", label: "Context", color: "#2456d6" },
   { key: "container_level", label: "Container", color: "#06b6d4" },
   { key: "component_level", label: "Component", color: "#10b981" },
 ];
@@ -56,27 +56,6 @@ export default function MetricsBar({
   setSearchTerm,
   selectedLevel,
   toggleLevel,
-  relationshipTypes,
-  selectedRelationshipTypes,
-  toggleRelationshipType,
-  repoSectionExpanded,
-  setRepoSectionExpanded,
-  githubUrl,
-  setGithubUrl,
-  localPath,
-  setLocalPath,
-  isExtracting,
-  handleExtractFromGithub,
-  handleScanLocalPath,
-  handleBatchExtract,
-  handleGitHubOrgScan,
-  setArchitecture,
-  setNodes,
-  setEdges,
-  setExtractionStatus,
-  setExtractionError,
-  extractionStatus,
-  extractionError,
 }: MetricsBarProps) {
   return (
     <div className="metrics-bar">
@@ -84,12 +63,14 @@ export default function MetricsBar({
         <div className="view-mode-toggle">
           <button
             className={`view-mode-btn cursor-pointer ${viewMode === "diagram" ? "active" : ""}`}
+            aria-pressed={viewMode === "diagram"}
             onClick={() => setViewMode("diagram")}
           >
             Diagram
           </button>
           <button
             className={`view-mode-btn cursor-pointer ${viewMode === "data" ? "active" : ""}`}
+            aria-pressed={viewMode === "data"}
             onClick={() => setViewMode("data")}
           >
             Data
@@ -99,7 +80,8 @@ export default function MetricsBar({
         <div className="search-section">
           <input
             type="text"
-            placeholder="Find a node, service, or file..."
+            aria-label="Search architecture"
+            placeholder="Find a node, service or file…"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="search-input"
@@ -114,6 +96,7 @@ export default function MetricsBar({
                 <button
                   key={level.key}
                   className={`level-pill cursor-pointer ${selectedLevel === level.key ? "active" : ""}`}
+                  aria-pressed={selectedLevel === level.key}
                   onClick={() => toggleLevel(level.key)}
                 >
                   {level.label}
@@ -121,7 +104,6 @@ export default function MetricsBar({
               ))}
             </div>
           </div>
-
         </div>
       </div>
     </div>

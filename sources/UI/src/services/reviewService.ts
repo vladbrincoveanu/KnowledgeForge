@@ -48,7 +48,7 @@ export const reviewService = {
   },
 
   bulkApprove: async (runId: string, minConfidence = 0.85): Promise<void> => {
-    await api.post(`/api/v1/review/${runId}/bulk-approve`, {
+    await api.post(`/api/v1/review/${encodeURIComponent(runId)}/bulk-approve`, {
       min_confidence: minConfidence,
     });
   },

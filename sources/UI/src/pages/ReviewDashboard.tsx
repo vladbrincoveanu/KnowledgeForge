@@ -1,275 +1,235 @@
-import React, { useState, useEffect } from "react";
-import { reviewService, ReviewItem } from "../services/reviewService";
+import React, { useEffect, useRef, useState } from 'react';
+import { ListChecks, RotateCw } from 'lucide-react';
+import { reviewService, type ReviewItem } from '../services/reviewService';
 
-export const ReviewDashboard: React.FC = () => {
+import { getSettings } from '../services/preferences';
+
+export function ReviewDashboard() {
+  const { confidenceThreshold, autoRefreshMetrics } = getSettings();
   const [items, setItems] = useState<ReviewItem[]>([]);
   const [total, setTotal] = useState(0);
-  const [runId, setRunId] = useState("latest");
-  const [loading, setLoading] = useState(false);
-  const [overrideField, setOverrideField] = useState<string | null>(null);
-  const [overrideValue, setOverrideValue] = useState("");
+  const [run, setRun] = useState('latest');
+  const [input, setInput] = useState('latest');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [edit, setEdit] = useState<{ id: string; value: string } | null>(null);
+  // The pending endpoint understands "latest". Mutations require the actual run.
+  const displayedRun = items[0]?.extraction_run_id;
+  const request = useRef(0);
 
-  const loadPending = async () => {
-    setLoading(true);
+  async function load(id: string) {
+    const current = ++request.current;
+    setBusy(true);
+    setError('');
     try {
-      const data = await reviewService.listPending(runId);
-      setItems(data.items);
+      const data = await reviewService.listPending(id);
+      if (!Array.isArray(data?.items)) throw new Error();
+      if (current !== request.current) return;
+      setRun(id);
       setTotal(data.total);
-    } catch (err) {
-      console.error("Failed to load review items:", err);
+      setItems(data.items);
+      setEdit(null);
+    } catch {
+      if (current === request.current) {
+        setError(
+          'Could not load this review queue. Check the run ID and your API connection.',
+        );
+        setItems([]);
+        setTotal(0);
+      }
     } finally {
-      setLoading(false);
+      if (current === request.current) setBusy(false);
     }
-  };
-
+  }
   useEffect(() => {
-    loadPending();
-  }, [runId]);
-
-  const handleApprove = async (id: string) => {
+    // Each load supersedes the last one, including Strict Mode's first request.
+    void load('latest');
+  }, []);
+  useEffect(() => {
+    if (!autoRefreshMetrics || busy || error || edit || run !== input) return;
+    let active = true;
+    const refresh = window.setInterval(async () => {
+      const current = request.current;
+      try {
+        const data = await reviewService.listPending(run);
+        if (
+          active &&
+          current === request.current &&
+          Array.isArray(data?.items)
+        ) {
+          setItems(data.items);
+          setTotal(data.total);
+        }
+      } catch {
+        /* Keep the last confirmed items until the next refresh. */
+      }
+    }, 30000);
+    return () => {
+      window.clearInterval(refresh);
+      active = false;
+    };
+  }, [autoRefreshMetrics, busy, error, edit, input, run]);
+  async function change(action: () => Promise<void>) {
+    setBusy(true);
     try {
-      await reviewService.approve(id);
-      await loadPending();
-    } catch (err) {
-      console.error("Failed to approve item:", err);
+      await action();
+      await load(run);
+    } catch {
+      setError(
+        'Could not save your review. Check your connection and try again.',
+      );
+      setBusy(false);
     }
-  };
-
-  const handleReject = async (id: string) => {
-    try {
-      await reviewService.reject(id);
-      await loadPending();
-    } catch (err) {
-      console.error("Failed to reject item:", err);
-    }
-  };
-
-  const handleOverride = async (id: string) => {
-    try {
-      await reviewService.override(id, overrideValue);
-      setOverrideField(null);
-      setOverrideValue("");
-      await loadPending();
-    } catch (err) {
-      console.error("Failed to override item:", err);
-    }
-  };
-
-  const handleBulkApprove = async () => {
-    try {
-      await reviewService.bulkApprove(runId);
-      await loadPending();
-    } catch (err) {
-      console.error("Failed to bulk approve:", err);
-    }
-  };
-
+  }
   return (
-    <div style={{ padding: "2rem" }}>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          marginBottom: "1.5rem",
+    <section className="work-card work-review">
+      <form
+        className="review-actions"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void load(input.trim());
         }}
       >
-        <h3>Review Queue</h3>
-        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+        <label>
+          Run ID
           <input
+            required
             placeholder="Extraction run ID"
-            value={runId}
-            onChange={(e) => setRunId(e.target.value)}
-            style={{
-              padding: "0.5rem",
-              border: "1px solid #ccc",
-              borderRadius: "4px",
-            }}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
           />
-          <button onClick={loadPending} style={{ padding: "0.5rem 1rem" }}>
-            Load
-          </button>
-          <button
-            onClick={handleBulkApprove}
-            style={{
-              padding: "0.5rem 1rem",
-              background: "#16a34a",
-              color: "#fff",
-              border: "none",
-              borderRadius: "4px",
-            }}
-          >
-            Bulk Approve ≥0.85
-          </button>
-        </div>
-      </div>
-
-      {loading ? (
-        <p>Loading...</p>
-      ) : total === 0 ? (
-        <p>No pending items. All clear!</p>
+        </label>
+        <button disabled={busy || !input.trim()}>
+          <RotateCw size={16} />
+          Load
+        </button>
+        <button
+          type="button"
+          className="positive"
+          disabled={busy || !displayedRun || input.trim() !== run}
+          onClick={() =>
+            displayedRun &&
+            change(() => reviewService.bulkApprove(displayedRun))
+          }
+        >
+          <ListChecks size={17} />
+          Bulk approve ≥ 0.85
+        </button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {busy ? (
+        <p role="status">Updating queue…</p>
+      ) : !total ? (
+        !error && <p>No pending items in this run.</p>
       ) : (
-        <table style={{ width: "100%", borderCollapse: "collapse" }}>
-          <thead>
-            <tr
-              style={{ borderBottom: "2px solid #e5e7eb", textAlign: "left" }}
-            >
-              <th style={{ padding: "0.5rem" }}>Field</th>
-              <th style={{ padding: "0.5rem" }}>Confidence</th>
-              <th style={{ padding: "0.5rem" }}>Candidates</th>
-              <th style={{ padding: "0.5rem" }}>LLM Suggestion</th>
-              <th style={{ padding: "0.5rem" }}>Evidence</th>
-              <th style={{ padding: "0.5rem" }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item) => (
-              <tr key={item.id} style={{ borderBottom: "1px solid #f3f4f6" }}>
-                <td style={{ padding: "0.75rem" }}>{item.field}</td>
-                <td style={{ padding: "0.75rem" }}>
-                  <span
-                    style={{
-                      background:
-                        item.confidence < 0.5
-                          ? "#fee2e2"
-                          : item.confidence < 0.7
-                            ? "#fef3c7"
-                            : "#d1fae5",
-                      padding: "0.125rem 0.5rem",
-                      borderRadius: "9999px",
-                      fontSize: "0.875rem",
-                    }}
-                  >
-                    {item.confidence.toFixed(2)}
-                  </span>
-                </td>
-                <td style={{ padding: "0.75rem" }}>
-                  {item.candidate_values.map((v, i) => (
-                    <div key={i} style={{ marginBottom: "0.25rem" }}>
-                      {v}
-                    </div>
+        <>
+          <p>
+            {total} pending {total === 1 ? 'item' : 'items'} in {displayedRun}
+          </p>
+          <div className="review-table">
+            <table>
+              <thead>
+                <tr>
+                  {[
+                    'Field',
+                    'Confidence',
+                    'Candidates',
+                    'AI suggestion',
+                    'Evidence',
+                    'Actions',
+                  ].map((label) => (
+                    <th key={label} scope="col">
+                      {label}
+                    </th>
                   ))}
-                </td>
-                <td
-                  style={{
-                    padding: "0.75rem",
-                    fontStyle: "italic",
-                    color: "#374151",
-                  }}
-                >
-                  {item.llm_suggestion ?? "—"}
-                </td>
-                <td
-                  style={{
-                    padding: "0.75rem",
-                    fontSize: "0.75rem",
-                    color: "#6b7280",
-                    maxWidth: "200px",
-                  }}
-                >
-                  {item.evidence.slice(0, 2).map((e, i) => (
-                    <div key={i}>
-                      <code>{e.source}</code>: {e.snippet?.slice(0, 60)}
-                    </div>
-                  ))}
-                </td>
-                <td style={{ padding: "0.75rem" }}>
-                  <div style={{ display: "flex", gap: "0.25rem" }}>
-                    <button
-                      onClick={() => handleApprove(item.id)}
-                      style={{
-                        padding: "0.25rem 0.5rem",
-                        background: "#16a34a",
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: "pointer",
-                      }}
-                    >
-                      Approve
-                    </button>
-                    <button
-                      onClick={() => handleReject(item.id)}
-                      style={{
-                        padding: "0.25rem 0.5rem",
-                        background: "#dc2626",
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: "pointer",
-                      }}
-                    >
-                      Reject
-                    </button>
-                    <button
-                      onClick={() => setOverrideField(item.id)}
-                      style={{
-                        padding: "0.25rem 0.5rem",
-                        background: "#6b7280",
-                        color: "#fff",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: "pointer",
-                      }}
-                    >
-                      Override
-                    </button>
-                  </div>
-                  {overrideField === item.id && (
-                    <div
-                      style={{
-                        marginTop: "0.5rem",
-                        display: "flex",
-                        gap: "0.25rem",
-                      }}
-                    >
-                      <input
-                        value={overrideValue}
-                        onChange={(e) => setOverrideValue(e.target.value)}
-                        placeholder="Correct value"
-                        style={{
-                          padding: "0.25rem",
-                          border: "1px solid #ccc",
-                          borderRadius: "4px",
-                          flex: 1,
-                        }}
-                      />
-                      <button
-                        onClick={() => handleOverride(item.id)}
-                        style={{
-                          padding: "0.25rem 0.5rem",
-                          background: "#2563eb",
-                          color: "#fff",
-                          border: "none",
-                          borderRadius: "4px",
-                          cursor: "pointer",
-                        }}
-                      >
-                        Save
-                      </button>
-                      <button
-                        onClick={() => setOverrideField(null)}
-                        style={{
-                          padding: "0.25rem 0.5rem",
-                          background: "#9ca3af",
-                          color: "#fff",
-                          border: "none",
-                          borderRadius: "4px",
-                          cursor: "pointer",
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.field}</td>
+                    <td>
+                      {item.confidence < confidenceThreshold ? (
+                        <mark>{item.confidence.toFixed(2)}</mark>
+                      ) : (
+                        item.confidence.toFixed(2)
+                      )}
+                    </td>
+                    <td>
+                      {item.candidate_values.map((v) => (
+                        <div key={v}>{v}</div>
+                      ))}
+                    </td>
+                    <td>{item.llm_suggestion ?? '—'}</td>
+                    <td>
+                      {item.evidence.slice(0, 2).map((e, i) => (
+                        <div key={i}>
+                          <code>{e.source}</code> {e.snippet?.slice(0, 60)}
+                        </div>
+                      ))}
+                    </td>
+                    <td>
+                      <div className="review-controls">
+                        {edit?.id === item.id ? (
+                          <>
+                            <input
+                              aria-label="Correct value"
+                              placeholder="Correct value"
+                              value={edit.value}
+                              onChange={(e) =>
+                                setEdit({ id: item.id, value: e.target.value })
+                              }
+                            />
+                            <button
+                              disabled={!edit.value.trim()}
+                              className="positive"
+                              onClick={() =>
+                                change(() =>
+                                  reviewService.override(item.id, edit.value),
+                                )
+                              }
+                            >
+                              Save
+                            </button>
+                            <button onClick={() => setEdit(null)}>
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              className="positive"
+                              onClick={() =>
+                                change(() => reviewService.approve(item.id))
+                              }
+                            >
+                              Approve
+                            </button>
+                            <button
+                              onClick={() =>
+                                change(() => reviewService.reject(item.id))
+                              }
+                            >
+                              Reject
+                            </button>
+                            <button
+                              onClick={() =>
+                                setEdit({ id: item.id, value: '' })
+                              }
+                            >
+                              Override
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
-      <p style={{ marginTop: "1rem", color: "#6b7280" }}>
-        {total} pending item{total !== 1 ? "s" : ""}
-      </p>
-    </div>
+    </section>
   );
-};
+}

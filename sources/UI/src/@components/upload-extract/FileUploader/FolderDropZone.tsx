@@ -19,7 +19,37 @@ const LARGE_ZIP_BYTES = 150 * 1024 * 1024;
 
 function isExcluded(relativePath: string): boolean {
   const parts = relativePath.split("/");
-  return parts.some((part) => EXCLUDED_DIRS.has(part));
+  return parts.some(
+    (part) => EXCLUDED_DIRS.has(part) || /^\.env(?:\.|$)/.test(part),
+  );
+}
+
+// A dropped directory is an entry, whereas the folder picker already supplies a flat FileList.
+async function readDirectory(
+  directory: FileSystemDirectoryEntry,
+): Promise<File[]> {
+  const reader = directory.createReader();
+  const files: File[] = [];
+  while (true) {
+    const entries = await new Promise<FileSystemEntry[]>((resolve, reject) =>
+      reader.readEntries(resolve, reject),
+    );
+    if (!entries.length) return files;
+    for (const entry of entries) {
+      if (isExcluded(entry.fullPath)) continue;
+      if (entry.isDirectory)
+        files.push(...(await readDirectory(entry as FileSystemDirectoryEntry)));
+      else {
+        const file = await new Promise<File>((resolve, reject) =>
+          (entry as FileSystemFileEntry).file(resolve, reject),
+        );
+        Object.defineProperty(file, "webkitRelativePath", {
+          value: entry.fullPath.slice(1),
+        });
+        files.push(file);
+      }
+    }
+  }
 }
 
 export interface FolderDropZoneProps {
@@ -122,20 +152,36 @@ const FolderDropZone: React.FC<FolderDropZoneProps> = ({
     (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
       setIsDragging(false);
-      const files = Array.from(e.dataTransfer.files);
-      processFiles(files);
+      const entries = Array.from(e.dataTransfer.items ?? []).map((item) =>
+        item.webkitGetAsEntry?.(),
+      );
+      if (entries.length === 1 && entries[0]?.isDirectory) {
+        readDirectory(entries[0] as FileSystemDirectoryEntry)
+          .then(processFiles)
+          .catch(() =>
+            onError(
+              "Could not read the folder. Select it with the file picker.",
+            ),
+          );
+        return;
+      }
+      processFiles(Array.from(e.dataTransfer.files)).catch(() =>
+        onError("Could not read the selected files."),
+      );
     },
-    [processFiles],
+    [processFiles, onError],
   );
 
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const files = Array.from(e.target.files ?? []);
-      processFiles(files);
+      processFiles(files).catch(() =>
+        onError("Could not read the selected files."),
+      );
       // Reset so same folder can be re-selected
       e.target.value = "";
     },
-    [processFiles],
+    [processFiles, onError],
   );
 
   const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
@@ -151,7 +197,9 @@ const FolderDropZone: React.FC<FolderDropZoneProps> = ({
       onDragOver={handleDragOver}
       onDragLeave={() => setIsDragging(false)}
       onDrop={handleDrop}
-      onClick={() => inputRef.current?.click()}
+      onClick={(event) => {
+        if (event.target !== zipInputRef.current) inputRef.current?.click();
+      }}
       tabIndex={0}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -187,10 +235,7 @@ const FolderDropZone: React.FC<FolderDropZoneProps> = ({
             zipInputRef.current?.click();
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.stopPropagation();
-              zipInputRef.current?.click();
-            }
+            e.stopPropagation();
           }}
         >
           browse for .zip

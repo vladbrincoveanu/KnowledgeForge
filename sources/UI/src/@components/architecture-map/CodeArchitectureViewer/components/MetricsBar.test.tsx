@@ -2,7 +2,7 @@
 
 import React from "react";
 import * as matchers from "@testing-library/jest-dom/matchers";
-import { render, screen } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 
 import MetricsBar from "./MetricsBar";
@@ -10,6 +10,8 @@ import MetricsBar from "./MetricsBar";
 expect.extend(matchers);
 
 const baseProps = {
+  viewMode: "diagram" as const,
+  setViewMode: vi.fn(),
   searchTerm: "",
   setSearchTerm: vi.fn(),
   selectedLevel: "context_level",

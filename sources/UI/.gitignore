@@ -6,3 +6,5 @@ playwright-report/
 e2e/.extraction-state.json
 e2e/.extraction-fixtures.json
 e2e/.extraction-result.json
+
+.taste-skill/

@@ -23,6 +23,7 @@ interface EdgeRecommendation {
 }
 
 interface RecommendationData {
+  phase?: "nodes" | "nodes_completed" | "edges" | "completed";
   node_recommendations: NodeRecommendation[];
   edge_recommendations: EdgeRecommendation[];
 }
@@ -93,6 +94,7 @@ export const recommendationAPI = {
     };
 
     return {
+      phase: session?.phase,
       node_recommendations: (session?.node_recommendations || []).map(
         normalizeNode,
       ),

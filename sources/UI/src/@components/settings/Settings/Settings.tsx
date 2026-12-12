@@ -1,145 +1,130 @@
-import React, { useState } from "react";
-import { Settings as _SettingsIcon } from "lucide-react";
-import "./Settings.scss";
+import React, { useState } from 'react';
+import {
+  defaultSettings,
+  getSettings,
+  applySettings,
+} from '@/services/preferences';
 
-interface SettingsConfig {
-  apiBaseUrl: string;
-  apiKey: string;
-  confidenceThreshold: number;
-  autoRefreshMetrics: boolean;
-}
+import { useRepos } from '../../upload-extract/RepoProvider/RepoProvider';
+import './Settings.scss';
 
-interface SettingsProps {
-  onSettingsChange?: (settings: SettingsConfig) => void;
-}
+export default function Settings() {
+  const { repos } = useRepos();
+  const destinationLocked = repos.some(
+    (repo) =>
+      repo.archive ||
+      repo.token ||
+      ['pending', 'uploading', 'scanning'].includes(repo.status),
+  );
 
-const Settings: React.FC<SettingsProps> = ({ onSettingsChange }) => {
-  const [settings, setSettings] = useState<SettingsConfig>({
-    apiBaseUrl: import.meta.env.VITE_API_URL || "http://localhost:8000",
-    apiKey: import.meta.env.VITE_API_KEY || "test-api-key-12345",
-    confidenceThreshold: 0.7,
-    autoRefreshMetrics: true,
-  });
-
-  const [isModified, setIsModified] = useState(false);
-
-  const handleInputChange = (
-    field: keyof SettingsConfig,
-    value: string | number | boolean,
-  ) => {
-    const newSettings = { ...settings, [field]: value };
-    setSettings(newSettings);
-    setIsModified(true);
-  };
-
-  const handleSave = () => {
-    onSettingsChange?.(settings);
-    setIsModified(false);
-  };
-
-  const handleReset = () => {
-    setSettings({
-      apiBaseUrl: "http://localhost:8000",
-      apiKey: "test-api-key-12345",
-      confidenceThreshold: 0.7,
-      autoRefreshMetrics: true,
-    });
-    setIsModified(true);
-  };
-
+  const [draft, setDraft] = useState(getSettings);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
+  const [dirty, setDirty] = useState(false);
+  function update(patch: Partial<typeof draft>) {
+    setDraft({ ...draft, ...patch });
+    setDirty(true);
+    setSaved(false);
+    setError('');
+  }
   return (
-    <div className="settings-content">
-      <div className="setting-group">
-        <h3>API Configuration</h3>
+    <form
+      className="settings-content"
+      onSubmit={(event) => {
+        event.preventDefault();
+        try {
+          if (
+            destinationLocked &&
+            draft.apiBaseUrl !== getSettings().apiBaseUrl
+          ) {
+            setError(
+              'Finish any scans and clear private sources in the workspace before changing servers.',
+            );
+            return;
+          }
+          applySettings(draft);
+          setDirty(false);
+          setSaved(true);
+        } catch {
+          setError('Use a valid HTTP or HTTPS server URL.');
+        }
+      }}
+    >
+      <section className="work-card setting-group">
+        <h2>API connection</h2>
         <div className="setting-item">
-          <label htmlFor="api-base-url">API Base URL:</label>
+          <label htmlFor="api-base-url">API base URL</label>
           <input
             id="api-base-url"
-            type="text"
-            value={settings.apiBaseUrl}
-            onChange={(e) => handleInputChange("apiBaseUrl", e.target.value)}
-            onKeyDown={(e) => {
-              // Allow Ctrl+A / Cmd+A to select all
-              if ((e.ctrlKey || e.metaKey) && e.key === "a") {
-                e.stopPropagation();
-              }
-            }}
-            placeholder="API base URL"
+            type="url"
+            placeholder={window.location.origin}
+            value={draft.apiBaseUrl}
+            onChange={(event) =>
+              update({ apiBaseUrl: event.target.value, apiKey: '' })
+            }
           />
+          <small>
+            Leave blank to use this site’s API. Only enter a server you trust
+            with your source code.
+          </small>
+          {error && <p role="alert">{error}</p>}
         </div>
         <div className="setting-item">
-          <label htmlFor="api-key">API Key:</label>
+          <label htmlFor="api-key">API key</label>
           <input
             id="api-key"
+            autoComplete="off"
             type="password"
-            value={settings.apiKey}
-            onChange={(e) => handleInputChange("apiKey", e.target.value)}
-            onKeyDown={(e) => {
-              // Allow Ctrl+A / Cmd+A to select all
-              if ((e.ctrlKey || e.metaKey) && e.key === "a") {
-                e.stopPropagation();
-              }
-            }}
-            placeholder="API key"
+            value={draft.apiKey}
+            onChange={(event) => update({ apiKey: event.target.value })}
           />
+          <small>
+            The key stays in memory until you reload or close this page.
+          </small>
         </div>
-      </div>
-
-      <div className="setting-group">
-        <h3>Extraction Settings</h3>
+      </section>
+      <section className="work-card setting-group">
+        <h2>Review preferences</h2>
         <div className="setting-item">
           <label htmlFor="confidence-threshold">
-            Default Confidence Threshold: {settings.confidenceThreshold}
+            Highlight confidence below{' '}
+            <output>{Math.round(draft.confidenceThreshold * 100)}%</output>
           </label>
           <input
             id="confidence-threshold"
             type="range"
             min="0.1"
-            max="1.0"
+            max="1"
             step="0.1"
-            value={settings.confidenceThreshold}
-            onChange={(e) =>
-              handleInputChange(
-                "confidenceThreshold",
-                parseFloat(e.target.value),
-              )
+            value={draft.confidenceThreshold}
+            onChange={(event) =>
+              update({ confidenceThreshold: Number(event.target.value) })
             }
           />
         </div>
         <div className="setting-item">
-          <label htmlFor="auto-refresh">
+          <label>
             <input
               id="auto-refresh"
               type="checkbox"
-              checked={settings.autoRefreshMetrics}
-              onChange={(e) =>
-                handleInputChange("autoRefreshMetrics", e.target.checked)
+              checked={draft.autoRefreshMetrics}
+              onChange={(event) =>
+                update({ autoRefreshMetrics: event.target.checked })
               }
             />
-            Auto-refresh Metrics
+            Auto-refresh review metrics
           </label>
         </div>
-      </div>
-
+      </section>
       <div className="settings-actions">
-        <button
-          className="btn-reset-settings"
-          onClick={handleReset}
-          type="button"
-        >
-          Reset to Defaults
+        {saved && <span role="status">Settings applied</span>}
+        <button type="button" onClick={() => update(defaultSettings)}>
+          Reset to defaults
         </button>
-        <button
-          className="btn-save-settings"
-          onClick={handleSave}
-          disabled={!isModified}
-          type="button"
-        >
-          Save Settings
+        <button type="submit" className="btn-save-settings" disabled={!dirty}>
+          Save settings
         </button>
       </div>
-    </div>
+    </form>
   );
-};
-
-export default Settings;
+}

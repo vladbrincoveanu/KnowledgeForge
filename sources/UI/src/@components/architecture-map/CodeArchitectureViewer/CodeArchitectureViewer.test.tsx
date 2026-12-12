@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
 
 import React from "react";
-import { act, render, screen, waitFor, cleanup } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, cleanup } from "@testing-library/react";
 import * as matchers from "@testing-library/jest-dom/matchers";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -74,6 +74,7 @@ const mockGetArchitecture = vi.fn();
 const mockStreamChatWithContext = vi.fn();
 vi.mock("../../../services/api", () => ({
   codeArchitectureAPI: {
+    listExtractions: vi.fn().mockResolvedValue([]),
     getArchitecture: (...args: any[]) => mockGetArchitecture(...args),
     extractFromGitHub: vi.fn(),
     getExtractionStatus: vi.fn(),
@@ -137,13 +138,16 @@ describe("CodeArchitectureViewer", () => {
     expect(screen.getByTestId("graph-view")).toBeInTheDocument();
   });
 
-  test("handles getArchitecture error without crashing", async () => {
-    mockGetArchitecture.mockRejectedValueOnce(new Error("Network error"));
+  test("uses the demo on failure and restores the graph on retry", async () => {
+    mockGetArchitecture
+      .mockRejectedValueOnce(new Error("Network error"))
+      .mockResolvedValueOnce(emptyArchitecture);
     render(<CodeArchitectureViewer />);
-    await waitFor(() => expect(mockGetArchitecture).toHaveBeenCalled());
-    // On error, an error message or empty container should be rendered (not crash)
-    const viewer = document.querySelector(".code-architecture-viewer");
-    expect(viewer).not.toBeNull();
+    const retry = await screen.findByRole("button", { name: "Retry connection" });
+    expect(screen.getByText("Checkout demo")).toBeInTheDocument();
+    fireEvent.click(retry);
+    expect(await screen.findByTestId("graph-view")).toBeInTheDocument();
+    expect(screen.queryByText("Checkout demo")).not.toBeInTheDocument();
   });
 
   test("handles empty architecture without crashing", async () => {

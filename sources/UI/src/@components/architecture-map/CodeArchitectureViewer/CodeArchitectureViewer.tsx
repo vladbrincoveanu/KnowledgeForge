@@ -24,6 +24,8 @@ import type { ArchitectureChatMessage } from "../../../services/api";
 import { codeArchitectureAPI } from "../../../services/api";
 import { useEnrichmentWS } from "../../../hooks/useEnrichmentWS";
 import CustomNode from "./CustomNode";
+import { layoutContextLevel } from "./contextLayout";
+import CheckoutDemo from "./CheckoutDemo";
 import ContainerNode from "./ContainerNode";
 import PortfolioNode from "./PortfolioNode";
 import C4Edge from "./C4Edge";
@@ -677,72 +679,6 @@ const getLayoutedElements = (
   return { nodes: layoutedNodes, edges };
 };
 
-// Improved layout for C4 Context level: users/persons left, system center, externals right
-function layoutContextLevel(nodes: Node[]): Node[] {
-  // Center of the canvas
-  const cx = 800;
-  const cy = 450;
-
-  // Categorize nodes
-  const system = nodes.find((n) => n.data?.type === "system");
-  const persons = nodes.filter((n) => n.data?.type === "person");
-  const externals = nodes.filter(
-    (n) =>
-      n.data?.type !== "system" &&
-      n.data?.type !== "person" &&
-      n.data?.is_external,
-  );
-  const otherExternals = nodes.filter(
-    (n) =>
-      n.data?.type !== "system" &&
-      n.data?.type !== "person" &&
-      !n.data?.is_external,
-  );
-
-  // Node dimensions for spacing calculations
-  const nodeWidth = 260;
-  const nodeHeight = 140;
-  const personsX = 80; // Far left
-  const externalsX = cx + 420; // Far right — clear of system node
-  const systemX = cx - nodeWidth / 2; // Center
-  const systemY = cy - nodeHeight / 2;
-
-  // Place system in the center
-  if (system) {
-    system.position = { x: systemX, y: systemY };
-    system.sourcePosition = Position.Right;
-    system.targetPosition = Position.Left;
-  }
-
-  // Place persons/users on the LEFT side - stacked vertically with good spacing
-  const personSpacingY = 180;
-  persons.forEach((n, i) => {
-    n.position = {
-      x: personsX,
-      y: cy - ((persons.length - 1) * personSpacingY) / 2 + i * personSpacingY,
-    };
-    n.sourcePosition = Position.Right;
-    n.targetPosition = Position.Left;
-  });
-
-  // Place external systems on the RIGHT side - stacked vertically
-  const allExternals = [...externals, ...otherExternals];
-  const externalSpacingY = 180;
-  allExternals.forEach((n, i) => {
-    n.position = {
-      x: externalsX,
-      y:
-        cy -
-        ((allExternals.length - 1) * externalSpacingY) / 2 +
-        i * externalSpacingY,
-    };
-    n.sourcePosition = Position.Left;
-    n.targetPosition = Position.Right;
-  });
-
-  return nodes;
-}
-
 const CodeArchitectureViewer: React.FC = () => {
   return (
     <ReactFlowProvider>
@@ -1013,8 +949,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
     useState<PortfolioSignalFilter | null>(null);
 
   const fetchExtractions = useCallback(() => {
-    fetch("/api/v1/code/extractions")
-      .then((r) => r.ok ? r.json() : [])
+    codeArchitectureAPI.listExtractions()
       .then((data) => setAvailableExtractions(Array.isArray(data) ? data : []))
       .catch(() => {});
   }, []);
@@ -1674,23 +1609,33 @@ const CodeArchitectureViewerInner: React.FC = () => {
   }, []);
 
   // Load architecture data
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    let active = true;
     const loadArchitecture = async () => {
       try {
         setLoading(true);
         const data = await codeArchitectureAPI.getArchitecture();
+        if (!active) return;
+        if (!data || typeof data !== "object") {
+          throw new Error("Invalid architecture");
+        }
         applyArchitecture(data);
       } catch (err) {
+        if (!active) return;
         setError(
           err instanceof Error ? err.message : "Failed to load architecture",
         );
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     loadArchitecture();
-  }, [applyArchitecture]);
+    return () => {
+      active = false;
+    };
+  }, [applyArchitecture, attempt]);
 
   useEffect(() => {
     setChatMessages([]);
@@ -1767,7 +1712,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
             setIsExtracting(false);
             setExtractionError(status.message || "Extraction failed");
           }
-        } catch (pollError) {
+        } catch {
           if (pollIntervalRef.current) {
             clearInterval(pollIntervalRef.current);
             pollIntervalRef.current = null;
@@ -1986,7 +1931,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
               setIsExtracting(false);
               setExtractionError(status.message || "GitHub org scan failed");
             }
-          } catch (pollError) {
+          } catch {
             clearInterval(pollInterval);
             setIsExtracting(false);
             setExtractionError("Failed to poll extraction status");
@@ -2293,7 +2238,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
     });
 
     // Filter entities
-    let filteredEntities = effectiveEntities.filter((e) => {
+    const filteredEntities = effectiveEntities.filter((e) => {
       const typeMatch =
         selectedEntityTypes.length === 0 ||
         selectedEntityTypes.includes(e.entity_type);
@@ -2412,7 +2357,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
             width: 700,
             height: Math.max(500, Math.ceil(components.length / 2) * 150 + 150),
             backgroundColor: "rgba(99, 102, 241, 0.05)",
-            border: "2px solid #6366f1",
+            border: "2px solid #2456d6",
             borderRadius: "12px",
             padding: "20px",
           },
@@ -2621,9 +2566,6 @@ const CodeArchitectureViewerInner: React.FC = () => {
       filteredEntities,
     );
 
-    const visibleContainers = (architecture?.containers || []).filter(
-      (c: any) => !c.is_infrastructure_only,
-    );
     const hiddenContainerNames = new Set(
       (architecture?.containers || [])
         .filter((c: any) => c.is_infrastructure_only)
@@ -2673,8 +2615,9 @@ const CodeArchitectureViewerInner: React.FC = () => {
     let layoutedNodes: Node[];
     let layoutedEdges: Edge[];
     if (selectedLevel === "context_level") {
-      layoutedNodes = layoutContextLevel([...mergedNodes]);
-      layoutedEdges = mergedEdges;
+      const result = layoutContextLevel(mergedNodes, mergedEdges);
+      layoutedNodes = result.nodes;
+      layoutedEdges = result.edges;
     } else if (selectedLevel === "container_level") {
       const result = getLayoutedElements(mergedNodes, mergedEdges, "TB");
       layoutedNodes = result.nodes;
@@ -2706,9 +2649,6 @@ const CodeArchitectureViewerInner: React.FC = () => {
       return node;
     });
 
-    const wsEnrichedNodeIds = new Set(
-      wsEnrichedNodes.map((n) => n.canonical_name),
-    );
     const nodesWithEnrichment = nodesWithValidPositions.map((node) => {
       const match = wsEnrichedNodes.find(
         (n) => n.name === node.id || n.canonical_name === node.id,
@@ -2742,7 +2682,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
                 includeHiddenNodes: false,
                 duration: attempt === 1 ? 600 : 400,
                 maxZoom: 2.0,
-                minZoom: 0.5,
+                minZoom: 0.1,
               });
             } catch (e) {
               console.warn(
@@ -2769,6 +2709,9 @@ const CodeArchitectureViewerInner: React.FC = () => {
     searchTerm,
     reviewOverrides,
     fitView,
+    setEdges,
+    setNodes,
+    wsEnrichedNodes,
     availableExtractions,
     filteredExtractions,
   ]);
@@ -2778,8 +2721,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
     if (node.data?.isPortfolioNode) {
       const taskId = node.data.taskId as string;
       const repoLabel = node.data.label as string | undefined;
-      fetch(`/api/v1/code/architecture?task_id=${taskId}`)
-        .then((r) => r.ok ? r.json() : null)
+      codeArchitectureAPI.getArchitecture(taskId)
         .then((data) => {
           if (data) {
             // Backfill repo_name for extractions that pre-date the metadata stamp.
@@ -2978,7 +2920,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
             },
           },
         );
-      } catch (error) {
+      } catch {
         setChatMessages((currentMessages) => [
           ...currentMessages,
           {
@@ -3024,7 +2966,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
         setEdgeDescription(
           response?.description || "No description available.",
         );
-      } catch (error) {
+      } catch {
         setEdgeDescription("Unable to generate description right now.");
       } finally {
         setIsEdgeLoading(false);
@@ -3070,18 +3012,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
   }
 
   if (error) {
-    return (
-      <div className="code-architecture-viewer">
-        <div className="error">
-          <h3>Error loading architecture</h3>
-          <p>{error}</p>
-          <p className="hint">
-            Run extraction above or execute{" "}
-            <code>python -m services.code_extraction.c4_extractor</code>
-          </p>
-        </div>
-      </div>
-    );
+    return <CheckoutDemo retry={() => setAttempt((n) => n + 1)} />;
   }
 
   return (

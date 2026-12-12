@@ -85,14 +85,23 @@ export function useLLMStats() {
         !msg ||
         typeof msg !== "object" ||
         !("event" in msg) ||
-        (msg as { event: string }).event !== "enrichment_complete"
+        msg.event !== "enrichment_complete" ||
+        !("data" in msg) ||
+        !("task_id" in msg) ||
+        typeof msg.task_id !== "string"
       ) {
         return;
       }
-      const data = (msg as { data: Record<string, unknown> }).data;
+      const data = msg.data as Record<string, unknown>;
       if (!data || typeof data.tokens_in !== "number") return;
 
-      const task_id = (msg as { task_id: string }).task_id;
+      if (
+        typeof data.duration_s !== "number" ||
+        typeof data.tokens_out !== "number" ||
+        typeof data.tool_calls_used !== "number"
+      )
+        return;
+      const task_id = msg.task_id;
       const run: LLMRun = {
         task_id,
         model: String(data.model ?? ""),

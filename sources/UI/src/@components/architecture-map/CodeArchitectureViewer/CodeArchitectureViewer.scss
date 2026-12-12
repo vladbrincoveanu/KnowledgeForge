@@ -1,6 +1,3 @@
-// Import distinctive typography
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap");
-
 // Custom node styles for React Flow
 .react-flow__node-custom {
   background: white;
@@ -199,8 +196,8 @@
   filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.08));
 }
 
-.react-flow__edge:hover .c4-edge-line,
-.react-flow__edge.selected .c4-edge-line {
+.react-flow__edge:hover .c4-edge-line path,
+.react-flow__edge.selected .c4-edge-line path {
   stroke-opacity: 1;
 }
 
@@ -1497,7 +1494,7 @@
 
   .view-mode-toggle {
     display: inline-flex;
-    border: 1.5px solid #007a7a;
+    border: 1.5px solid var(--p-action);
     border-radius: 10px;
     overflow: hidden;
     flex-shrink: 0;
@@ -1507,28 +1504,28 @@
     padding: 0.38rem 0.9rem;
     border: none;
     background: transparent;
-    color: #007a7a;
+    color: var(--p-action);
     font-size: 0.76rem;
     font-weight: 700;
     cursor: pointer;
     transition: all 0.18s;
-    border-right: 1px solid rgba(0, 122, 122, 0.25);
+    border-right: 1px solid rgba(36, 86, 214, 0.25);
 
     &:last-child {
       border-right: none;
     }
 
     &:hover {
-      background: rgba(0, 122, 122, 0.07);
+      background: rgba(36, 86, 214, 0.07);
     }
 
     &:focus-visible {
-      outline: 2px solid #007a7a;
+      outline: 2px solid var(--p-action);
       outline-offset: -2px;
     }
 
     &.active {
-      background: #007a7a;
+      background: var(--p-action);
       color: white;
     }
   }
@@ -1556,8 +1553,8 @@
 
       &:focus {
         outline: none;
-        border-color: #00b8b8;
-        box-shadow: 0 0 0 2px rgba(0, 184, 184, 0.12);
+        border-color: var(--p-action);
+        box-shadow: 0 0 0 2px rgba(36, 86, 214, 0.12);
       }
     }
   }
@@ -1588,19 +1585,19 @@
     flex-shrink: 0;
 
     &:hover {
-      border-color: #00b8b8;
-      color: #00b8b8;
-      background: rgba(0, 184, 184, 0.06);
+      border-color: var(--p-action);
+      color: var(--p-action);
+      background: rgba(36, 86, 214, 0.06);
     }
 
     &:focus-visible {
-      outline: 2px solid #00b8b8;
+      outline: 2px solid var(--p-action);
       outline-offset: 2px;
     }
 
     &.active {
-      background: #00b8b8;
-      border-color: #00b8b8;
+      background: var(--p-action);
+      border-color: var(--p-action);
       color: white;
     }
   }
@@ -1634,12 +1631,12 @@
       }
 
       &:focus-visible {
-        outline: 2px solid #00b8b8;
+        outline: 2px solid var(--p-action);
         outline-offset: -2px;
       }
 
       &.active {
-        background: #00b8b8;
+        background: var(--p-action);
         color: white;
       }
     }
@@ -1683,7 +1680,7 @@
       }
 
       input:checked + .toggle-switch {
-        background: #00b8b8;
+        background: var(--p-action);
 
         &::after {
           left: 18px;
@@ -1699,7 +1696,7 @@
       align-items: center;
       gap: 0.5rem;
       padding: 0.58rem 0.95rem;
-      background: linear-gradient(135deg, #2563eb 0%, #8b5cf6 100%);
+      background: var(--p-action);
       border: none;
       border-radius: 12px;
       color: white;
@@ -1940,7 +1937,7 @@
     display: inline-block;
     width: 2px;
     height: 1em;
-    background: #00b8b8;
+    background: var(--p-action);
     margin-left: 2px;
     vertical-align: text-bottom;
     animation: blink 0.9s step-end infinite;
@@ -2693,7 +2690,7 @@
     &--active { color: #1e293b; font-weight: 600; }
     &--link {
       background: none; border: none; padding: 0;
-      color: #6366f1; cursor: pointer; font-size: 13px;
+      color: var(--p-action); cursor: pointer; font-size: 13px;
       &:hover { text-decoration: underline; }
     }
   }

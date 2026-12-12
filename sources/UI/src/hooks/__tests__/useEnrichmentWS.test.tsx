@@ -20,6 +20,8 @@ describe("useEnrichmentWS", () => {
         task_id: "t1",
         data: {
           name: "Stripe",
+          type: "external_system",
+          props: {},
           canonical_name: "stripe",
           decision_mode: "LLM_ADJUDICATED",
         },
@@ -35,7 +37,7 @@ describe("useEnrichmentWS", () => {
       result.current._inject({
         event: "enrichment_complete",
         task_id: "t1",
-        data: { partial: true, reason: "budget", nodes_added: 3 },
+        data: { partial: true, reason: "budget", nodes_added: 3,tokens_in:100,tokens_out:20,tool_calls_used:1,model:"test",duration_s:2 },
       });
     });
     expect(result.current.partial).toBe(true);

@@ -1,28 +1,91 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html
+  lang="en"
+  data-type="software"
+  data-ground="sand"
+  data-radius="sharp"
+  data-buttons="tonal"
+  data-motion="full"
+>
   <head>
     <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="page-type" content="software" />
+    <meta name="site-kind" content="software" />
+    <meta name="theme-color" content="#fafbfc" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>KnowledgeForge — Living Map of Your Software</title>
-    <meta name="description" content="KnowledgeForge turns your source code into a living map of your software. Self-updating, queryable in plain English, and accurate at every altitude — from boardroom to function call." />
-    <meta name="robots" content="index, follow" />
-    <link rel="canonical" href="https://knowledge-forge.com/" />
-
-    <!-- Open Graph -->
+    <link
+      rel="preload"
+      href="/fonts/funnel-display.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/funnel-sans.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <title>KnowledgeForge · Software architecture maps from your code</title>
+    <meta
+      name="description"
+      content="Map services, owners and dependencies from your source code. Explore a checkout system in three C4 views with KnowledgeForge."
+    />
+    <link rel="canonical" href="https://www.knowledge-forge.com/" />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://knowledge-forge.com/" />
-    <meta property="og:title" content="KnowledgeForge — Living Map of Your Software" />
-    <meta property="og:description" content="Automated C4 architecture extraction. Turns codebases into accurate, self-updating graphs queryable in plain English." />
-    <meta property="og:image" content="https://knowledge-forge.com/og-image.png" />
-
-    <!-- Twitter -->
+    <meta property="og:url" content="https://www.knowledge-forge.com/" />
+    <meta
+      property="og:title"
+      content="KnowledgeForge · Your software architecture, mapped."
+    />
+    <meta
+      property="og:description"
+      content="Trace a payment from the storefront to the ledger in an interactive C4 map."
+    />
+    <meta
+      property="og:image"
+      content="https://www.knowledge-forge.com/share.jpg"
+    />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="KnowledgeForge — Living Map of Your Software" />
-    <meta name="twitter:description" content="Automated C4 architecture extraction. Turns codebases into accurate, self-updating graphs queryable in plain English." />
+    <script>
+      if (['/', '/index.html'].includes(location.pathname)) {
+        const html = document.documentElement;
+        html.classList.add('m-enter', 'mo-js');
+        setTimeout(() => html.classList.add('m-enter-done'), 700);
+        setTimeout(() => html.classList.add('mo-safe'), 2500);
+        for (const sheet of [
+          'system',
+          'ui/base',
+          'ui/cards',
+          'motion/motion',
+          'backgrounds/backgrounds',
+          'layout/layout',
+          'icons/icon',
+        ]) {
+          const link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = '/assets/' + sheet + '.css';
+          document.head.append(link);
+        }
+      }
+    </script>
+    <script src="/assets/backgrounds/backgrounds.js"></script>
+    <link rel="stylesheet" href="/brand.css" />
   </head>
   <body>
+    <!-- Software · split · brand navy / blueprint · Funnel · nav-centre · tonal · dark band · fluted-glass · counter-rolls · sand footer-statement · close-type -->
     <div id="root"></div>
+    <script>
+      // Deep links share this shell but render their own application routes.
+      if (!['/', '/index.html'].includes(location.pathname)) {
+        document.getElementById('root').replaceChildren();
+      }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

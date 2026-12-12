@@ -2,7 +2,7 @@ import React, {
   createContext,
   useContext,
   useState,
-  useRef,
+  useCallback,
   useEffect,
 } from "react";
 import { codeArchitectureAPI, wsService } from "@/services/api";
@@ -19,6 +19,7 @@ export type RepoStatus =
 export interface RepoEntry {
   url: string;
   token?: string;
+  archive?: Blob;
   taskId?: string;
   status: RepoStatus;
   message: string;
@@ -34,6 +35,10 @@ export interface RepoContextValue {
   addRepo: (
     url: string,
     token?: string,
+  ) => { ok: true } | { ok: false; error: string };
+  addArchive: (
+    name: string,
+    archive: Blob,
   ) => { ok: true } | { ok: false; error: string };
   removeRepo: (url: string) => void;
   clearAll: () => void;
@@ -55,6 +60,10 @@ const isValidGitUrl = (url: string): boolean => {
     const u = new URL(url);
     return (
       (u.protocol === "https:" || u.protocol === "http:") &&
+      !u.username &&
+      !u.password &&
+      !u.search &&
+      !u.hash &&
       u.hostname.includes(".") &&
       u.pathname.split("/").filter(Boolean).length >= 2
     );
@@ -73,10 +82,28 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const [repos, setRepos] = useState<RepoEntry[]>([]);
-  const [isExtracting, setIsExtracting] = useState(false);
-  const pollIntervalsRef = useRef<
-    Record<string, ReturnType<typeof setInterval>>
-  >({});
+  const isExtracting = repos.some((r) =>
+    ["pending", "scanning", "uploading"].includes(r.status),
+  );
+
+  const addArchive: RepoContextValue["addArchive"] = (name, archive) => {
+    const url = name + "/";
+    if (repos.some((r) => r.url === url))
+      return { ok: false, error: "This folder is already in the queue." };
+    setRepos((prev) => [
+      ...prev,
+      {
+        url,
+        archive,
+        status: "idle",
+        message: "Ready to extract",
+        progress: 0,
+        containersCount: 0,
+        componentsCount: 0,
+      },
+    ]);
+    return { ok: true };
+  };
 
   const addRepo: RepoContextValue["addRepo"] = (url, token) => {
     const trimmed = normalizeUrl(url);
@@ -112,8 +139,6 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const clearAll: RepoContextValue["clearAll"] = () => {
-    Object.values(pollIntervalsRef.current).forEach(clearInterval);
-    pollIntervalsRef.current = {};
     setRepos([]);
   };
 
@@ -129,8 +154,11 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
         r.url === url
           ? {
               ...r,
-              status: "pending",
-              message: "Queuing extraction...",
+              status: repo.archive ? "uploading" : "pending",
+              taskId: undefined,
+              message: repo.archive
+                ? "Uploading archive…"
+                : "Queuing extraction...",
               progress: 0,
             }
           : r,
@@ -138,13 +166,22 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
     );
 
     try {
-      const result = await codeArchitectureAPI.extractFromGitHub(
-        url,
-        true,
-        append,
-        repo.token,
-      );
-      const taskId = result.task_id;
+      const result = repo.archive
+        ? await codeArchitectureAPI.uploadRepository(
+            repo.url.slice(0, -1),
+            repo.archive,
+          )
+        : await codeArchitectureAPI.extractFromGitHub(
+            url,
+            true,
+            append,
+            repo.token,
+          );
+      const taskId = result?.task_id;
+      if (!taskId)
+        throw new Error(
+          "The extraction service is unavailable. Check your API connection.",
+        );
       setRepos((prev) =>
         prev.map((r) =>
           r.url === url
@@ -160,8 +197,11 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
       );
       return taskId;
     } catch (err: any) {
+      const detail = err?.response?.data?.detail;
       const msg =
-        err?.response?.data?.detail ?? err?.message ?? "Extraction failed";
+        typeof detail === "string"
+          ? detail
+          : "Extraction failed. Check your API connection and try again.";
       setRepos((prev) =>
         prev.map((r) =>
           r.url === url ? { ...r, status: "failed", message: msg } : r,
@@ -171,39 +211,73 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
+  const updateTask = useCallback((data?: unknown) => {
+    const event = data as Partial<
+      Awaited<ReturnType<typeof codeArchitectureAPI.getExtractionStatus>>
+    >;
+    if (!event?.task_id || !event.status) return;
+    const status = event.status === "running" ? "scanning" : event.status;
+    if (!["pending", "scanning", "completed", "failed"].includes(status))
+      return;
+    setRepos((prev) =>
+      prev.map((repo) => {
+        if (
+          repo.taskId !== event.task_id ||
+          ["completed", "failed"].includes(repo.status)
+        )
+          return repo;
+        return {
+          ...repo,
+          status,
+          message: event.message ?? repo.message,
+          progress: event.progress ?? repo.progress,
+          containersCount: event.containers_count ?? repo.containersCount,
+          componentsCount: event.components_count ?? repo.componentsCount,
+        };
+      }),
+    );
+  }, []);
+
   useEffect(() => {
     wsService.connect();
-    const handler = (data?: unknown) => {
-      const msg = data as {
-        task_id?: string;
-        status?: string;
-        message?: string;
-        progress?: number;
-      };
-      if (!msg?.task_id) return;
-      setRepos((prev) =>
-        prev.map((r) => {
-          if (r.taskId !== msg.task_id) return r;
-          return {
-            ...r,
-            status: (msg.status as RepoStatus) ?? r.status,
-            message: msg.message ?? r.message,
-            progress: msg.progress ?? r.progress,
-          };
+    wsService.on("message", updateTask);
+    return () => {
+      wsService.off("message", updateTask);
+      wsService.disconnect();
+    };
+  }, [updateTask]);
+
+  // A scan can finish between socket connections. Poll only while its task is active.
+  const activeIds = repos
+    .filter((r) => r.taskId && ["pending", "scanning"].includes(r.status))
+    .map((r) => r.taskId)
+    .join(",");
+  useEffect(() => {
+    if (!activeIds) return;
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      await Promise.all(
+        activeIds.split(",").map(async (id) => {
+          try {
+            const task = await codeArchitectureAPI.getExtractionStatus(id);
+            if (!cancelled) updateTask(task);
+          } catch {
+            // A transient read failure does not determine the outcome of the scan.
+          }
         }),
       );
-    };
-    wsService.on("message", handler);
+    }, 3000);
     return () => {
-      wsService.off("message", handler);
-      Object.values(pollIntervalsRef.current).forEach(clearInterval);
+      cancelled = true;
+      window.clearInterval(timer);
     };
-  }, []);
+  }, [activeIds, updateTask]);
 
   const value: RepoContextValue = {
     repos,
     isExtracting,
     addRepo,
+    addArchive,
     removeRepo,
     clearAll,
     startExtraction,

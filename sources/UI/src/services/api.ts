@@ -26,8 +26,8 @@ let apiBaseUrl = import.meta.env.VITE_API_URL || "";
 if (apiBaseUrl.includes("api:") || apiBaseUrl.includes("://api")) {
   apiBaseUrl = "";
 }
-const API_BASE_URL = apiBaseUrl;
-const API_KEY = import.meta.env.VITE_API_KEY || "test-api-key-12345";
+let API_BASE_URL = apiBaseUrl;
+let API_KEY = import.meta.env.VITE_API_KEY || "test-api-key-12345";
 
 const api: AxiosInstance = axios.create({
   baseURL: API_BASE_URL,
@@ -85,6 +85,7 @@ fileUploadApi.interceptors.response.use(
 // WebSocket service for real-time updates
 export class WebSocketService {
   private ws: WebSocket | null = null;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
   private reconnectAttempts = 0;
   private readonly maxReconnectAttempts = 5;
   private readonly reconnectDelay = 1000;
@@ -136,7 +137,9 @@ export class WebSocketService {
   }
 
   disconnect(): void {
+    clearTimeout(this.reconnectTimer);
     if (this.ws) {
+      this.ws.onclose = null;
       this.ws.close();
       this.ws = null;
     }
@@ -145,7 +148,7 @@ export class WebSocketService {
   private attemptReconnect(): void {
     if (this.reconnectAttempts < this.maxReconnectAttempts) {
       this.reconnectAttempts++;
-      setTimeout(() => {
+      this.reconnectTimer = setTimeout(() => {
         this.connect();
       }, this.reconnectDelay * this.reconnectAttempts);
     } else {
@@ -191,6 +194,14 @@ export class WebSocketService {
 }
 
 export const wsService = new WebSocketService();
+export function configureAPI(baseURL: string, key: string) {
+  wsService.disconnect();
+  API_BASE_URL = baseURL;
+  API_KEY = key;
+  api.defaults.baseURL = baseURL;
+  fileUploadApi.defaults.baseURL = baseURL;
+  wsService.connect();
+}
 
 // Code Architecture API
 interface ExtractResponse {
@@ -200,8 +211,28 @@ interface ExtractResponse {
 }
 
 export const codeArchitectureAPI = {
-  getArchitecture: async (): Promise<unknown> => {
-    const response: AxiosResponse = await api.get("/api/v1/code/architecture");
+  listExtractions: async (): Promise<unknown[]> => {
+    const response = await api.get("/api/v1/code/extractions");
+    return response.data;
+  },
+
+  getArchitecture: async (taskId?: string): Promise<unknown> => {
+    const response: AxiosResponse = await api.get("/api/v1/code/architecture", {
+      params: taskId ? { task_id: taskId } : undefined,
+    });
+    return response.data;
+  },
+
+  uploadRepository: async (
+    name: string,
+    archive: Blob,
+  ): Promise<ExtractResponse> => {
+    const data = new FormData();
+    data.append("file", archive, name + ".zip");
+    const response = await fileUploadApi.post<ExtractResponse>(
+      "/api/v1/code/upload-repo",
+      data,
+    );
     return response.data;
   },
 

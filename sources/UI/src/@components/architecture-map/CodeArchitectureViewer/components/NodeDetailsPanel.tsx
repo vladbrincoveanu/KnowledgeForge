@@ -144,6 +144,7 @@ export default function NodeDetailsPanel({
   ) : null;
 
   useEffect(() => {
+    if (!chatMessages.length && !isChatLoading) return;
     if (typeof chatEndRef.current?.scrollIntoView === "function") {
       chatEndRef.current.scrollIntoView({ block: "end" });
     }
@@ -783,7 +784,7 @@ export default function NodeDetailsPanel({
                 {(attrs.connections.incoming || []).map(
                   (c: any, i: number) => (
                     <div key={`in-${i}`}>
-                      <span style={{ color: "#6366f1", marginRight: 6 }}>←</span>
+                      <span style={{ color: "var(--p-action)", marginRight: 6 }}>←</span>
                       <strong>{c.name}</strong>
                       {c.protocol ? ` (${c.protocol})` : ""}
                       {c.label ? ` — ${c.label}` : ""}
