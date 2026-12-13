@@ -1,6 +1,7 @@
 // Run the same production scanner on an archive in an isolated browser.
 // All requests are fulfilled from the local build. No project code runs.
 import { chromium, expect } from '@playwright/test';
+import { existsSync, realpathSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, sep } from 'node:path';
@@ -52,7 +53,12 @@ export async function extract(page, archive) {
   await row.getByTitle('Download C4 JSON for MCP').click();
   return JSON.parse(await readFile(await (await download).path(), 'utf8'));
 }
-if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Node resolves symlinks in the module URL, but may keep them in argv.
+if (
+  process.argv[1] &&
+  existsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   const [archive, output] = process.argv.slice(2);
   if (!archive || !output)
     throw Error('Usage: node e2e/export-map.mjs repo.zip snapshot.json');
