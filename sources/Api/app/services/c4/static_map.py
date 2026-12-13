@@ -59,6 +59,13 @@ def _model(name: str, approach: str, containers: list[Map]) -> Map:
         "c4_model_version": "1.0",
         "system_context": {
             "name": name,
+            "domain": "Unknown",
+            "owner": "Unknown",
+            "status": "unknown",
+            "tier": "Unknown",
+            "data_class": "Unknown",
+            "compliance": "Unknown",
+            "active_experts": None,
             "purpose": "Structural map based on source files and deployment manifests.",
             "actors": [],
             "languages": [],

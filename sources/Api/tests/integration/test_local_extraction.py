@@ -1,12 +1,14 @@
 """Regression tests for keyless analysis of real source and infrastructure."""
 
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from app.domain.exceptions import GraphDatabaseError
+from app.domain.exceptions import GitCommandError, GraphDatabaseError
 from app.services.c4.static_map import from_graph
 from app.services.code_extraction.c4_extractor import C4ArchitectureExtractor
+from app.utils.github_downloader import GitHubDownloader
 
 
 @pytest.fixture(autouse=True)
@@ -31,10 +33,56 @@ def test_installed_graphify_without_keys(tmp_path: Path) -> None:
     assert model["metadata"]["extraction_approach"] == "graphify_static"
     assert model["metadata"]["graph_storage"] == "disabled"
     assert model["system_context"]["name"] == project.name
+    assert model["system_context"]["active_experts"] is None
+    assert model["system_context"]["owner"] == "Unknown"
     assert {node["name"] for node in model["containers"]} == {project.name}
     assert any("send_receipt" in c["name"] for c in model["components"])
     assert all(c["container"] == project.name for c in model["components"])
     assert not (project / ".graphifyignore").exists()
+
+
+def test_ast_pass_is_offline_with_existing_ignore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.c4 import graphify_runner
+
+    (tmp_path / "main.py").write_text("def run(): return 42\n")
+    (tmp_path / "README.md").write_text("Non-code input")
+    ignore = tmp_path / ".graphifyignore"
+    ignore.write_text("# existing project exclusions\n")
+    # Inspect the child environment before allowing it to start.
+    monkeypatch.setenv("MOONSHOT_API_KEY", "test-only")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("AWS_PROFILE", "test-only")
+    run = graphify_runner.subprocess.run
+
+    def isolated(*args, **kwargs):
+        assert (
+            not {"MOONSHOT_API_KEY", "AZURE_OPENAI_API_KEY", "AWS_PROFILE"}
+            & kwargs["env"].keys()
+        )
+        return run(*args, **kwargs)
+
+    with patch.object(graphify_runner.subprocess, "run", side_effect=isolated):
+        graph = graphify_runner.run_graphify(tmp_path)
+    assert any(n["label"].startswith("run") for n in graph["nodes"])
+    assert "Non-code input" not in str(graph)
+    assert ignore.read_text() == "# existing project exclusions\n"
+    assert not (tmp_path / "graphify-out").exists()
+
+
+def test_failed_clone_exposes_no_credentials(tmp_path: Path) -> None:
+    with (
+        patch(
+            "app.utils.github_downloader.subprocess.run",
+            side_effect=subprocess.CalledProcessError(128, ["git", "test-token"]),
+        ),
+        pytest.raises(GitCommandError, match="^Repository download failed$") as exc,
+    ):
+        GitHubDownloader.download_repository(
+            "https://github.com/example/private", tmp_path, token="test-token"
+        )
+    assert exc.value.__suppress_context__
 
 
 def test_explicit_graph_store_failure_is_reported(tmp_path: Path) -> None:

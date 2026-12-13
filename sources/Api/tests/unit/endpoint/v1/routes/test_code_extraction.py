@@ -723,3 +723,30 @@ def test_chunk_completion_hands_source_to_scanner_once(client):
     assert result.json()["metadata"]["repo_name"] == "upload/payment"
     assert client.delete(f"/api/v1/code/upload/session/{sid}").status_code == 404
     assert not path.exists()
+
+
+def test_reassembly_failure_cleans_private_chunks(client):
+    import hashlib
+
+    from app.endpoint.v1.routes import code_extraction as routes
+
+    archive = _make_zip({"main.py": "def pay(): return True\n"})
+    session = client.post(
+        "/api/v1/code/upload/start",
+        json={
+            "filename": "payment.zip",
+            "expected_size_bytes": len(archive),
+            "total_chunks": 1,
+            "expected_sha256": hashlib.sha256(archive).hexdigest(),
+        },
+    ).json()
+    sid = session["session_id"]
+    path = routes.upload_sessions[sid]["session_dir"]
+    client.put(session["chunk_urls"][0], content=archive)
+    with patch.object(routes.shutil, "copyfileobj", side_effect=OSError("internal path")):
+        response = client.post(f"/api/v1/code/upload/complete/{sid}")
+    assert response.status_code == 500
+    assert "internal path" not in response.text
+    assert sid not in routes.upload_sessions
+    assert sid not in routes.upload_session_locks
+    assert not path.exists()

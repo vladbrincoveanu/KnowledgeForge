@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote, urlsplit
 
+from app.domain.exceptions import GitCommandError
+
 logger = logging.getLogger(__name__)
 
 
@@ -136,7 +138,7 @@ class GitHubDownloader:
                 env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
             )
         except subprocess.SubprocessError:
-            raise RuntimeError("Repository download failed") from None
+            raise GitCommandError("Repository download failed") from None
 
         logger.info(f"Repository cloned successfully to {repo_path}")
         return repo_path

@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
+from app.domain.exceptions import GitCommandError
 from app.domain.models import ExtractionRunModel
 from app.endpoint.v1.dependencies import get_llm_manager
 from app.services.code_extraction.c4_extractor import C4ArchitectureExtractor
@@ -384,37 +385,42 @@ async def upload_complete(
             },
         )
 
-    reassembled_path = session["session_dir"] / "archive.zip"
-    with open(reassembled_path, "wb") as out_f:
-        for i in range(session["total_chunks"]):
-            chunk_path = session["chunk_dir"] / f"chunk_{i:06d}"
-            with open(chunk_path, "rb") as in_f:
-                shutil.copyfileobj(in_f, out_f)
-
-    sha256_hash = hashlib.sha256()
-    with open(reassembled_path, "rb") as f:
-        for chunk in iter(lambda: f.read(8192 * 1024), b""):
-            sha256_hash.update(chunk)
-    computed_hash = sha256_hash.hexdigest()
-
-    if computed_hash != session["expected_sha256"]:
-        _cleanup_upload_session(session_id)
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "error": "sha256 mismatch",
-                "expected": session["expected_sha256"],
-                "computed": computed_hash,
-            },
-        )
-
-    task_id = str(uuid.uuid4())
     temp_dir = session["session_dir"]
     try:
+        reassembled_path = session["session_dir"] / "archive.zip"
+        with open(reassembled_path, "wb") as out_f:
+            for i in range(session["total_chunks"]):
+                chunk_path = session["chunk_dir"] / f"chunk_{i:06d}"
+                with open(chunk_path, "rb") as in_f:
+                    shutil.copyfileobj(in_f, out_f)
+
+        sha256_hash = hashlib.sha256()
+        with open(reassembled_path, "rb") as f:
+            for chunk in iter(lambda: f.read(8192 * 1024), b""):
+                sha256_hash.update(chunk)
+        computed_hash = sha256_hash.hexdigest()
+
+        if computed_hash != session["expected_sha256"]:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "sha256 mismatch",
+                    "expected": session["expected_sha256"],
+                    "computed": computed_hash,
+                },
+            )
+
         repo_path = _unpack_repository(reassembled_path, temp_dir)
-    except (HTTPException, OSError):
+    except HTTPException:
         _cleanup_upload_session(session_id)
         raise
+    except OSError:
+        _cleanup_upload_session(session_id)
+        raise HTTPException(
+            status_code=500, detail="Unable to prepare the archive. Please retry."
+        ) from None
+
+    task_id = str(uuid.uuid4())
     # Transfer ownership to the scan. A late cancellation must never delete its files.
     upload_sessions.pop(session_id, None)
     upload_session_locks.pop(session_id, None)
@@ -1387,7 +1393,7 @@ async def _clone_and_extract(
                 token=token,
             ),
         )
-    except (OSError, RuntimeError, ValueError) as exc:
+    except (GitCommandError, OSError, RuntimeError, ValueError) as exc:
         if temp_dir:
             shutil.rmtree(temp_dir, ignore_errors=True)
         logger.warning("Clone failed for task %s (%s)", task_id, type(exc).__name__)
