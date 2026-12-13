@@ -2,6 +2,83 @@
 
 **The operating system for your software estate.**
 
+## Try the hosted workspace
+
+Open [KnowledgeForge Workspace](https://knowledge-forge-workspace.vercel.app/workspace).
+Choose **Use an example repository**, **Add**, then **Extract**. Open the map
+and switch between Portfolio, Context, Container and Component. Select a
+component to ask about its definition or connections.
+
+- **Public GitHub** fetches a public ZIP of up to 4 MB through the workspace's
+  GitHub endpoint. The endpoint accepts a repository name and uses no credentials.
+- **Local Folder** handles folders and ZIPs up to 40 MB compressed inside a
+  browser worker. The browser loads the needed language parsers. Local source
+  files and questions stay on the device.
+- **Scope** is a structural overview. The browser scans up to 500 source files
+  and 16 MB of matching files, skips individual files over 512 KB and displays
+  up to 12 representative symbols per unit. It matches unambiguous calls by
+  name and reads Compose dependencies. A missing edge is inconclusive.
+- **Chat** uses the graph for direct questions. For other questions it can use
+  an already available on-device browser model. Model answers are labeled.
+- **History** lives in the tab's session storage. Clear All removes the saved
+  maps. Use the download icon on a completed row to keep a JSON copy for MCP.
+  Treat the export as sensitive because it includes symbol names and paths.
+
+The hosted project builds from `sources/UI` with `npm run build:workspace`.
+It is independent of the homepage, presentation and local FastAPI server.
+To check a release, run `node e2e/check-workspace.mjs https://knowledge-forge-workspace.vercel.app`
+from `sources/UI` with Chrome installed.
+
+## Run the workspace locally
+
+Install `uv`, Node.js with npm, and `curl`. From the repository root, run
+
+```sh
+./scripts/run-local.sh
+```
+
+Open [the workspace](http://127.0.0.1:3001/workspace), choose **Local Folder**,
+and select `sources/demo/omnipay-notifier`. Start the extraction, then open
+the architecture map. The local scanner uses source symbols and deployment
+manifests. It shows up to six representative components per container.
+
+On Apple silicon, run `./scripts/run-local.sh --local-chat` to include a local
+chat model. The first run downloads about 850 MB of model weights. Open the
+Component view, select `SendReceipt()`, and ask which file defines it.
+This option disables OpenRouter for the session.
+
+The launcher binds the API to `127.0.0.1:8000` and the UI to `127.0.0.1:3001`.
+Set `KF_UI_PORT` to change the UI port. Press Ctrl-C to stop the workspace.
+By default, history stays in `.cache/knowledgeforge/history.db` and maps
+stay under `sources/Api/sources/data/c4_extractions/`. A configured
+`DATABASE_URL` or Neo4j password enables the corresponding database.
+
+For hosted inference, set `OPENROUTER_API_KEY` in the root `.env.local`
+and run the launcher without `--local-chat`. This sends repository summaries
+and chat context to OpenRouter and can incur charges.
+
+### Query a saved map from an MCP client
+
+Select one scan in `sources/Api/sources/data/c4_extractions/`. In a client
+that supports stdio, set the command to `uv` and supply these arguments
+with absolute paths to the script and the chosen JSON file.
+
+```json
+["run", "--script", "/path/to/KnowledgeForge/scripts/map_mcp.py", "/path/to/scan.json"]
+```
+
+The process reads that snapshot once. Restart it with a different file to
+change maps. The client can read node names, descriptions, source paths and
+relationships. Use a client you trust with those details.
+
+Try `search_map` with `SendReceipt`, then use `inspect_node` in the
+`Component` view. For a graph with recorded relationships, `trace_path`
+accepts a view, a source and a target. An empty path means the saved map
+has no directed route between those nodes. Run `uv run scripts/check_map_mcp.py`
+to check the connection on a temporary sample.
+
+## Overview
+
 KnowledgeForge is an automated architectural intelligence platform that transforms source code into a living, queryable map of your entire software landscape. From a single GitHub URL, it builds a C4-level graph — Context, Container, Component, Code — stored in Neo4j and surfaced through a React command center. No manual diagramming. No stale wikis. Just ground truth.
 
 Where traditional Enterprise Architecture tools ask humans to describe the system and hope reality catches up, KnowledgeForge inverts the model: **the code is the source of truth, and the architecture is derived from it, continuously, and at zero marginal cost.** Every commit updates the map. Every merge refreshes the risk profile. Every repository added expands the enterprise view without a single diagram being drawn by hand.

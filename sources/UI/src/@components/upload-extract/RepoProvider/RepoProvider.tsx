@@ -1,3 +1,5 @@
+import { hosted, publicRepo } from "@/workspace/map";
+import { scanInTab, listMaps, forgetMaps } from "@/workspace/session";
 import React, {
   createContext,
   useContext,
@@ -42,6 +44,7 @@ export interface RepoContextValue {
   ) => { ok: true } | { ok: false; error: string };
   removeRepo: (url: string) => void;
   clearAll: () => void;
+  cancelScan?: (url: string) => void;
   startExtraction: (url: string, append: boolean) => Promise<string | null>;
 }
 
@@ -59,12 +62,13 @@ const isValidGitUrl = (url: string): boolean => {
   try {
     const u = new URL(url);
     return (
-      (u.protocol === "https:" || u.protocol === "http:") &&
+      u.protocol === "https:" &&
       !u.username &&
       !u.password &&
       !u.search &&
       !u.hash &&
       u.hostname.includes(".") &&
+      (u.hostname !== "github.com" || publicRepo(url) !== null) &&
       u.pathname.split("/").filter(Boolean).length >= 2
     );
   } catch {
@@ -81,7 +85,21 @@ const normalizeUrl = (raw: string): string =>
 export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [repos, setRepos] = useState<RepoEntry[]>([]);
+  const jobs = React.useRef(new Map<string, AbortController>());
+  const [repos, setRepos] = useState<RepoEntry[]>(() =>
+    hosted
+      ? listMaps().map((item) => ({
+          url: item.url,
+          taskId: item.task_id,
+          status: "completed",
+          message: "Saved in this tab",
+          containersCount: item.containers_count,
+          componentsCount: item.components_count,
+          progress: 1,
+        }))
+      : [],
+  );
+  const cancelScan = (url: string) => jobs.current.get(url)?.abort();
   const isExtracting = repos.some((r) =>
     ["pending", "scanning", "uploading"].includes(r.status),
   );
@@ -108,6 +126,12 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
   const addRepo: RepoContextValue["addRepo"] = (url, token) => {
     const trimmed = normalizeUrl(url);
     if (!trimmed) return { ok: false, error: "Please enter a repository URL." };
+    if (hosted && !publicRepo(trimmed))
+      return {
+        ok: false,
+        error:
+          "Enter a public GitHub URL in the form https://github.com/owner/repo.",
+      };
     if (!isValidGitUrl(trimmed)) {
       return {
         ok: false,
@@ -139,6 +163,7 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const clearAll: RepoContextValue["clearAll"] = () => {
+    if (hosted) forgetMaps();
     setRepos([]);
   };
 
@@ -148,6 +173,60 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
   ) => {
     const repo = repos.find((r) => r.url === url);
     if (!repo) return null;
+    if (hosted) {
+      if (jobs.current.has(url)) return null;
+      const controller = new AbortController();
+      jobs.current.set(url, controller);
+      const update = (patch: Partial<RepoEntry>) =>
+        setRepos((prev) =>
+          prev.map((r) => (r.url === url ? { ...r, ...patch } : r)),
+        );
+      update({
+        status: "scanning",
+        progress: 0.04,
+        message: repo.archive
+          ? "Reading local files…"
+          : "Fetching public archive…",
+      });
+      try {
+        const { id, map } = await scanInTab(
+          url,
+          repo.archive,
+          controller.signal,
+          (progress) =>
+            update({ message: "Analyzing source files…", progress }),
+        );
+        const { files_skipped: skipped, files_scanned: scanned } = map.metadata;
+        update({
+          status: "completed",
+          taskId: id,
+          progress: 1,
+          containersCount: map.containers.length,
+          componentsCount: map.components.length,
+          message:
+            scanned +
+            " source files scanned" +
+            (skipped
+              ? " · " + skipped + " skipped due to size or scan limits"
+              : ""),
+        });
+        return id;
+      } catch (err) {
+        if (controller.signal.aborted)
+          update({ status: "idle", progress: 0, message: "Scan cancelled" });
+        else
+          update({
+            status: "failed",
+            message:
+              err instanceof Error
+                ? err.message
+                : "Could not scan this project.",
+          });
+        return null;
+      } finally {
+        jobs.current.delete(url);
+      }
+    }
 
     setRepos((prev) =>
       prev.map((r) =>
@@ -239,6 +318,7 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   useEffect(() => {
+    if (hosted) return;
     wsService.connect();
     wsService.on("message", updateTask);
     return () => {
@@ -280,6 +360,7 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
     addArchive,
     removeRepo,
     clearAll,
+    cancelScan,
     startExtraction,
   };
 

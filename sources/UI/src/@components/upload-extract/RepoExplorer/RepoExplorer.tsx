@@ -11,9 +11,12 @@ import {
   Loader,
   Package,
   Layers,
+  Download,
   RotateCcw,
 } from "lucide-react";
 import { useRepos, RepoStatus } from "../RepoProvider/RepoProvider";
+import { hosted } from "@/workspace/map";
+import { saveMapFile } from "@/workspace/session";
 import "./RepoExplorer.scss";
 
 interface RepoExplorerProps {
@@ -62,6 +65,7 @@ const RepoExplorer: React.FC<RepoExplorerProps> = ({ onExtractionStarted }) => {
     isExtracting,
     removeRepo,
     clearAll,
+    cancelScan,
     startExtraction,
     addRepo,
   } = useRepos();
@@ -159,7 +163,9 @@ const RepoExplorer: React.FC<RepoExplorerProps> = ({ onExtractionStarted }) => {
                     <Github size={16} className="repo-item__icon" />
                   )}
                   <div className="repo-item__info">
-                    <span className="repo-item__url">{repo.url}</span>
+                    <span className="repo-item__url">
+                      {repo.url.replace(/\/$/, "")}
+                    </span>
                     <span className="repo-item__message">{repo.message}</span>
                     {(repo.status === "pending" ||
                       repo.status === "scanning" ||
@@ -181,11 +187,12 @@ const RepoExplorer: React.FC<RepoExplorerProps> = ({ onExtractionStarted }) => {
                     {repo.status === "completed" && (
                       <div className="repo-item__stats">
                         <span>
-                          <Package size={12} /> {repo.containersCount}{" "}
-                          containers
+                          <Package size={12} /> {repo.containersCount} container
+                          {repo.containersCount === 1 ? "" : "s"}
                         </span>
                         <span>
-                          <Layers size={12} /> {repo.componentsCount} components
+                          <Layers size={12} /> {repo.componentsCount} component
+                          {repo.componentsCount === 1 ? "" : "s"}
                         </span>
                       </div>
                     )}
@@ -199,16 +206,39 @@ const RepoExplorer: React.FC<RepoExplorerProps> = ({ onExtractionStarted }) => {
                     {cfg.icon}
                     {cfg.label}
                   </span>
-                  {repo.status === "completed" && (
+                  {hosted && repo.status === "scanning" && (
                     <button
-                      className="btn-rerun"
-                      onClick={() => startExtraction(repo.url, appendMode)}
-                      title="Re-extract"
-                      disabled={isExtracting}
+                      className="btn-remove"
+                      onClick={() => cancelScan?.(repo.url)}
+                      title="Cancel scan"
+                      aria-label="Cancel scan"
                     >
-                      <RotateCcw size={14} />
+                      <X size={15} />
                     </button>
                   )}
+                  {hosted && repo.status === "completed" && repo.taskId && (
+                    <button
+                      className="btn-rerun"
+                      title="Download C4 JSON for MCP"
+                      aria-label="Download C4 JSON for MCP"
+                      onClick={() => saveMapFile(repo.taskId!)}
+                    >
+                      <Download size={15} />
+                    </button>
+                  )}
+                  {repo.status === "completed" &&
+                    (!hosted ||
+                      repo.archive ||
+                      repo.url.startsWith("https://")) && (
+                      <button
+                        className="btn-rerun"
+                        onClick={() => startExtraction(repo.url, appendMode)}
+                        title="Re-extract"
+                        disabled={isExtracting}
+                      >
+                        <RotateCcw size={14} />
+                      </button>
+                    )}
                   {(repo.status === "idle" || repo.status === "failed") && (
                     <button
                       className="btn-remove"
@@ -237,7 +267,7 @@ const RepoExplorer: React.FC<RepoExplorerProps> = ({ onExtractionStarted }) => {
 
       {repos.length > 0 && (
         <div className="repo-actions">
-          {repos.some((repo) => !repo.archive) && (
+          {!hosted && repos.some((repo) => !repo.archive) && (
             <label className="append-toggle">
               <input
                 type="checkbox"
@@ -247,13 +277,13 @@ const RepoExplorer: React.FC<RepoExplorerProps> = ({ onExtractionStarted }) => {
               Add to existing graph data
             </label>
           )}
-          {repos.some((repo) => repo.archive) && (
+          {!hosted && repos.some((repo) => repo.archive) && (
             <small>Local archives are added to the existing graph.</small>
           )}
           <button
             className="btn-extract"
             onClick={extractAll}
-            disabled={idleCount === 0}
+            disabled={idleCount === 0 || (hosted && isExtracting)}
           >
             {isExtracting && idleCount === 0 ? (
               <>

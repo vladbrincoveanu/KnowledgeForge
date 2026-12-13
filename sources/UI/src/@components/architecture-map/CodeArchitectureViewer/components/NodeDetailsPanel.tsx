@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { hosted } from "../../../../workspace/map";
 import type { ArchitectureChatMessage } from "../../../../services/api";
 import FormattedDetailValue from "./FormattedDetailValue";
 
@@ -930,7 +931,23 @@ export default function NodeDetailsPanel({
         <div ref={chatEndRef} aria-hidden="true" />
       </div>
 
-      {/* Chat Input */}
+      {hosted && !chatMessages.length && (
+        <div className="map-questions" aria-label="Suggested questions">
+          {(nodeType === "component"
+            ? ["Which file defines it?", "What calls this?", "What does it depend on?"]
+            : ["List components", "What does it depend on?"]
+          ).map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              disabled={isChatLoading}
+              onClick={() => onSendChat(prompt)}
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="chat-input-container">
         {chatStatus}
         <div className="chat-input-wrapper">

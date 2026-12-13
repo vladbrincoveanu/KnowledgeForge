@@ -198,7 +198,7 @@
     ) {
     background: #1644b8;
   }
-  input:not([type='checkbox'], [type='range'], [type='file']) {
+  input:not([type="checkbox"], [type="range"], [type="file"]) {
     min-height: 46px;
     background: #fff;
     border: 1px solid #cbd6e5;
@@ -293,7 +293,7 @@
     line-height: 1.55;
     color: var(--p-muted);
   }
-  [role='alert'] {
+  [role="alert"] {
     color: #a62339;
     margin-bottom: 12px;
   }
@@ -685,6 +685,57 @@
       .node-stereotype {
         color: white;
       }
+    }
+  }
+}
+
+.work-app {
+  .tab-info {
+    margin-block: 18px;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .local-hint {
+    margin-top: 16px;
+    color: var(--p-muted);
+    font-size: 14px;
+    line-height: 1.6;
+    .work-link {
+      padding: 0;
+      min-height: 44px;
+      color: #1749c4;
+      font-weight: 500;
+      background: none;
+      border: none;
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+  }
+  .repo-item__message {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.work-graph .map-questions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding: 0 16px;
+  button {
+    background: transparent;
+    border: none;
+    color: #1749c4;
+    font: inherit;
+    font-size: 13px;
+    min-height: 36px;
+    cursor: pointer;
+    &:hover {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    @media (max-width: 820px) {
+      min-height: 44px;
     }
   }
 }

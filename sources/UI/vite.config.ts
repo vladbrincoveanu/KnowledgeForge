@@ -24,11 +24,17 @@ export default defineConfig(({ mode }) => {
         name: 'prerender-home',
         apply: 'build',
         transformIndexHtml(html) {
+          if (mode === 'workspace') {
+            return html.replace(/<script>[^]*?<\/script>/g, '')
+              .replace(/<link rel="canonical"[^>]+>/, '<meta name="robots" content="noindex,nofollow">')
+              .replace(/<title>.*?<\/title>/, '<title>Workspace · KnowledgeForge</title>');
+          }
           const markup = renderToString(createElement(LandingPage));
           return html.replace('<div id="root"></div>', () => `<div id="root">${markup}</div>`);
         },
       },
       nodePolyfills({
+        exclude: ["fs"],
         // Whether to polyfill `global`
         globals: {
           Buffer: true,
@@ -56,9 +62,10 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
+    worker: { format: 'es' },
     build: {
       outDir: 'dist',
-      sourcemap: true,
+      sourcemap: mode !== 'workspace',
     },
     define: {
       global: 'globalThis',

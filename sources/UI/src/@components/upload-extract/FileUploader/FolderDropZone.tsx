@@ -5,6 +5,7 @@ import { zip } from "fflate";
 const EXCLUDED_DIRS = new Set([
   "node_modules",
   ".git",
+  ".cache",
   "__pycache__",
   "dist",
   "build",
@@ -122,9 +123,8 @@ const FolderDropZone: React.FC<FolderDropZoneProps> = ({
         });
 
       for (const file of kept) {
-        const relativePath = file.webkitRelativePath
-          ? file.webkitRelativePath.slice(folderName.length + 1)
-          : file.name;
+        // The API uses a single enclosing folder as the repository identity.
+        const relativePath = file.webkitRelativePath || file.name;
         if (!relativePath) continue;
 
         const data = await readFileAsUint8Array(file);

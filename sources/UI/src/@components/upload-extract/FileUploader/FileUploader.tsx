@@ -1,6 +1,7 @@
 import React, { useState, useCallback } from "react";
 import { Github, Plus, Lock, Eye, EyeOff } from "lucide-react";
 import { useRepos } from "../RepoProvider/RepoProvider";
+import { hosted } from "@/workspace/map";
 import "./FileUploader.scss";
 import FolderDropZone from "./FolderDropZone";
 
@@ -42,7 +43,7 @@ const FileUploader: React.FC<FileUploaderProps> = ({ showNotification }) => {
         return;
       }
       showNotification(
-        `Added ${name} to the queue. ${blob.size > 150 * 1024 * 1024 ? "This archive is over 150 MB. " : ""}Choose Extract to upload.`,
+        `Added ${name} to the queue. ${blob.size > 150 * 1024 * 1024 ? "This archive is over 150 MB. " : ""}Choose Extract to scan.`,
         "info",
       );
     },
@@ -107,32 +108,52 @@ const FileUploader: React.FC<FileUploaderProps> = ({ showNotification }) => {
               Add
             </button>
           </div>
-          <label htmlFor="source-token">
-            Access token <span>· Optional for public repositories</span>
-          </label>
-          <div className="token-input-row">
-            <div className="url-input-wrapper token-input-wrapper">
-              <Lock size={16} className="url-input-icon token-icon" />
-              <input
-                id="source-token"
-                type={showToken ? "text" : "password"}
-                className="url-input token-input"
-                placeholder="Private repository token"
-                value={inputToken}
-                onChange={(e) => setInputToken(e.target.value)}
-                onKeyDown={handleKeyDown}
-                autoComplete="off"
-              />
+          {hosted ? (
+            <div className="local-hint">
               <button
+                className="work-link"
                 type="button"
-                className="btn-toggle-token"
-                onClick={() => setShowToken((v) => !v)}
-                aria-label={showToken ? "Hide token" : "Show token"}
+                onClick={() =>
+                  setInputUrl("https://github.com/pallets/itsdangerous")
+                }
               >
-                {showToken ? <EyeOff size={15} /> : <Eye size={15} />}
+                Use an example repository
               </button>
+              <p>
+                Public GitHub archives up to 4 MB. For private projects, select
+                Local Folder. Files stay in this tab.
+              </p>
             </div>
-          </div>
+          ) : (
+            <>
+              <label htmlFor="source-token">
+                Access token <span>· Optional for public repositories</span>
+              </label>
+              <div className="token-input-row">
+                <div className="url-input-wrapper token-input-wrapper">
+                  <Lock size={16} className="url-input-icon token-icon" />
+                  <input
+                    id="source-token"
+                    type={showToken ? "text" : "password"}
+                    className="url-input token-input"
+                    placeholder="Private repository token"
+                    value={inputToken}
+                    onChange={(e) => setInputToken(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    className="btn-toggle-token"
+                    onClick={() => setShowToken((v) => !v)}
+                    aria-label={showToken ? "Hide token" : "Show token"}
+                  >
+                    {showToken ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

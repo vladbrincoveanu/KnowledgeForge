@@ -1,5 +1,6 @@
 import React, { lazy, Suspense } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { hosted } from './workspace/map';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import './@components/landing/LandingPage/LandingPage.scss';
 import LandingPage from './@components/landing/LandingPage/LandingPage';
 
@@ -11,8 +12,18 @@ export default function App() {
       future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
     >
       <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/index.html" element={<LandingPage />} />
+        <Route
+          path="/"
+          element={
+            hosted ? <Navigate to="/workspace" replace /> : <LandingPage />
+          }
+        />
+        <Route
+          path="/index.html"
+          element={
+            hosted ? <Navigate to="/workspace" replace /> : <LandingPage />
+          }
+        />
         <Route
           path="*"
           element={

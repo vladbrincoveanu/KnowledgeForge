@@ -1,3 +1,6 @@
+import { hosted } from "../workspace/map";
+import { getMap, listMaps } from "../workspace/session";
+import { answerInTab } from "../workspace/questions";
 import axios, { AxiosInstance, AxiosResponse } from "axios";
 import { TaskStatus } from "@/types";
 
@@ -92,6 +95,7 @@ export class WebSocketService {
   private readonly listeners = new Map<string, ((data?: unknown) => void)[]>();
 
   connect(): void {
+    if (hosted) return;
     try {
       if (
         this.ws &&
@@ -212,11 +216,13 @@ interface ExtractResponse {
 
 export const codeArchitectureAPI = {
   listExtractions: async (): Promise<unknown[]> => {
+    if (hosted) return listMaps();
     const response = await api.get("/api/v1/code/extractions");
     return response.data;
   },
 
   getArchitecture: async (taskId?: string): Promise<unknown> => {
+    if (hosted) return getMap(taskId);
     const response: AxiosResponse = await api.get("/api/v1/code/architecture", {
       params: taskId ? { task_id: taskId } : undefined,
     });
@@ -332,6 +338,7 @@ export const codeArchitectureAPI = {
     relationshipType?: string;
     protocol?: string;
   }): Promise<{ description: string; source: string }> => {
+    if(hosted) return {description:payload.label||"Relationship recorded in the source map.",source:"graph"};
     const response: AxiosResponse = await api.post(
       "/api/v1/code/describe/edge",
       payload,
@@ -357,14 +364,15 @@ export const codeArchitectureAPI = {
       signal?: AbortSignal;
     },
   ): Promise<void> => {
-    const controller = new AbortController();
-    const signal = handlers.signal ?? controller.signal;
-
-    if (handlers.signal) {
-      handlers.signal.addEventListener("abort", () => {
-        controller.abort();
-      });
+    if (hosted) {
+      handlers.signal?.throwIfAborted();
+      const result = await answerInTab(payload, handlers.signal);
+      handlers.signal?.throwIfAborted();
+      handlers.onDelta(result.text);
+      handlers.onComplete?.(result.source);
+      return;
     }
+    const signal = handlers.signal ?? new AbortController().signal;
 
     const response = await fetch(`${API_BASE_URL}/api/v1/code/chat/context`, {
       method: "POST",
