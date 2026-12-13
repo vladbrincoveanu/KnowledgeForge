@@ -14,7 +14,7 @@ knowledgeforge-impact:
       scanner="$CI_MERGE_REQUEST_DIFF_BASE_SHA"
       # Bootstrap the MR that introduces the scanner with a reviewed snapshot.
       if ! git cat-file -e "$scanner:scripts/review_ci.sh" 2>/dev/null; then
-        scanner=c6e57a9965d7305336196e38bf3d2167f3242b46
+        scanner=7fc81e9bae41878d08d15e1a8de002af0b32da58
       fi
       git switch --detach "$scanner"
     - apt-get update -qq
