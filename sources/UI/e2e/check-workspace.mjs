@@ -4,7 +4,11 @@ import { strToU8, zipSync } from 'fflate';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
-const base = new URL(process.argv[2]);
+import { serveBuild } from './export-map.mjs';
+
+// Without a URL, serve the local workspace build through Playwright.
+const local = !process.argv[2];
+const base = new URL(process.argv[2] || 'https://workspace.invalid');
 const archive = Buffer.from(
   zipSync({
     'shop/compose.yaml': strToU8(
@@ -21,6 +25,7 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
   const context = await browser.newContext();
+  if (local) await serveBuild(context);
   const unexpected = [];
   await context.route('**/*', (route) => {
     const req = route.request();
@@ -34,7 +39,7 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
       unexpected.push(address.pathname);
       return route.abort();
     }
-    return route.continue();
+    return route.fallback();
   });
   const page = await context.newPage();
   await page.goto(new URL('/workspace', base).href);
@@ -54,11 +59,18 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
   expect(map.relationships.containers).toMatchObject([
     { from: 'shop', to: 'cache' },
   ]);
-  expect(map.relationships.components).toMatchObject([
+  expect(map.relationships.components).toEqual([]);
+  expect(map.components[0].calls).toMatchObject([
     { from: 'submit', to: 'receipt' },
   ]);
   await page.getByRole('link', { name: 'Open architecture map' }).click();
-  await page.getByRole('button', { name: 'Component', exact: true }).click();
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await expect(page.getByTestId('system-context')).toBeVisible();
+  await button('Explore containers').click();
+  await expect(page.getByTestId('system-boundary')).toBeVisible();
+  await page.getByTestId('map-node').filter({ hasText: 'shop' }).click();
+  await button('Explore components').click();
+  await button('Explore code').click();
   await page
     .getByTestId('map-node')
     .filter({ hasText: 'receipt' })
@@ -69,6 +81,15 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
     .getByRole('button', { name: 'What calls this?', exact: true })
     .click();
   await expect(page.getByText('receipt is used by submit.')).toBeVisible();
+  await button('Back').click();
+  await expect(button('Component')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByLabel('Container scope')).toHaveValue('shop');
+  await button('Back').click();
+  await expect(button('Container')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.arch-inspector-title h2')).toHaveText('shop');
+  await button('MCP').click();
+  await expect(page.getByRole('dialog')).toContainText('review_diff');
+  await button('Close MCP setup').click();
   expect(new URL(page.url()).search).toBe('');
   await page.reload();
   await expect(page.getByTestId('map-node').first()).toBeVisible();
@@ -92,6 +113,7 @@ test('cancelling the public archive request returns the queue to idle', async (t
   const paused = new Promise((r) => {
     send = r;
   });
+  if (local) await serveBuild(page);
   await page.route('**/api/github?*', async (route) => {
     await paused;
     await route.abort().catch(() => {});
@@ -124,6 +146,7 @@ test('a project with over 500 files keeps its last import and readable C4 scope'
     files['shop/src/cart/f' + i + '.ts'] = strToU8(
       'export const f' + i + ' = ' + i,
     );
+  if (local) await serveBuild(page);
   await page.route('**/api/github?*', (route) =>
     route.fulfill({
       body: Buffer.from(zipSync(files)),
@@ -143,18 +166,21 @@ test('a project with over 500 files keeps its last import and readable C4 scope'
   expect(map.relationships.components).toMatchObject([
     { from: 'payments', to: 'cart', label: 'imports' },
   ]);
-  expect(map.relationships.context).toMatchObject([
-    { from: 'shop', to: 'Stripe' },
+  expect(map.relationships.context).toEqual([]);
+  expect(map.containers).toEqual([]);
+  expect(map.client_references).toMatchObject([
+    { from: 'payments', to: 'Stripe' },
   ]);
   await page.reload();
   await expect(row).toContainText('513 of 513');
   await page.getByRole('link', { name: 'Open architecture map' }).click();
-  await page.getByRole('button', { name: 'Component', exact: true }).click();
-  await expect(page.getByTestId('map-summary')).toContainText('2 components');
+  await page.getByRole('button', { name: 'Explore containers' }).click();
+  await page.getByRole('button', { name: 'Browse source modules' }).click();
+  await expect(page.getByTestId('map-summary')).toContainText('2 modules');
   const cards = page.getByTestId('map-node');
   await expect(cards).toHaveCount(2);
   expect((await cards.first().boundingBox()).width).toBeGreaterThan(150);
   await page.getByRole('button', { name: 'Data', exact: true }).click();
-  await expect(page.getByTestId('map-summary')).toContainText('2 components');
+  await expect(page.getByTestId('map-summary')).toContainText('2 modules');
   await expect(page.getByTestId('data-row')).toHaveCount(2);
 });

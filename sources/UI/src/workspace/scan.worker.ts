@@ -24,6 +24,7 @@ import {
   compose,
   isCode,
 } from './sourceFiles';
+import { factsFor, type Fact } from './evidence';
 import { projectMap, type Source } from './project';
 
 const grammar: Record<string, string> = {
@@ -216,6 +217,7 @@ async function analyze(repo: string, archive: Blob) {
       'Cannot read this ZIP. Choose an unencrypted archive with fewer than 100,000 entries.',
     );
   }
+  const facts: Fact[] = [];
   const roots = new Map<string, Unit>(),
     declared = new Map<string, Unit>();
   const aliases = new Map<string, string>();
@@ -234,9 +236,21 @@ async function analyze(repo: string, archive: Blob) {
     const parts = path.split('/'),
       base = parts.pop()!,
       dir = parts.join('/');
+    if (/^readme\.md$/i.test(path) || base === 'pyproject.toml') {
+      facts.push(...factsFor(path, decoder.decode(data.subarray(0, 32000))));
+    }
     if (manifests.has(base)) {
       const technology = manifests.get(base)!;
-      let runtime = base !== 'package.json';
+      if (base === 'Dockerfile') continue;
+      let runtime = /^(pom.xml|build.gradle|go.mod|Cargo.toml)$/.test(base);
+      let role: string | undefined;
+      if (
+        base === 'pyproject.toml' &&
+        facts.some((f) => f.source_file === path && f.kind === 'cli')
+      ) {
+        runtime = true;
+        role = 'Command-line application';
+      }
       if (base === 'package.json') {
         try {
           const pkg = JSON.parse(decoder.decode(data));
@@ -246,6 +260,12 @@ async function analyze(repo: string, archive: Blob) {
             const workspace = spec.match(/^workspace:((?:@[^/]+\/)?[^@*^~]+)@/);
             if (workspace) workspaceLinks.set(alias, workspace[1]);
           }
+          if (
+            pkg.main &&
+            /(^|\/)(app|web|frontend|client)$/.test(dir) &&
+            /\.[jt]sx$/.test(pkg.main)
+          )
+            role = 'Browser application';
           runtime = !!(
             pkg.scripts?.start ||
             pkg.scripts?.serve ||
@@ -258,12 +278,18 @@ async function analyze(repo: string, archive: Blob) {
         }
       }
       if (dir && !runtime) continue;
-      if (!roots.has(dir) || roots.get(dir)?.technology === 'Node.js')
+      if (
+        !roots.has(dir) ||
+        (roots.get(dir)?.container_type !== 'service' &&
+          roots.get(dir)?.technology === 'Node.js')
+      )
         roots.set(dir, {
           name: dir || project,
           technology,
           description: 'Inferred from ' + path + '.',
-          container_type: 'inferred',
+          container_type: runtime ? 'inferred' : 'source',
+          role,
+          evidence: { source_file: path, line: 1 },
         });
     } else if (compose.test(base)) {
       try {
@@ -274,14 +300,33 @@ async function analyze(repo: string, archive: Blob) {
         for (const [name, value] of Object.entries(config?.services || {})) {
           if (!value || typeof value !== 'object') continue;
           const service = value as {
+            image?: string;
             build?: string | { context?: string };
             depends_on?: string[] | Record<string, unknown>;
           };
+          const engine =
+            typeof service.image === 'string'
+              ? service.image.split('/').pop()?.split(/[:@]/)[0]?.toLowerCase()
+              : '';
+          const store = new Map([
+            ['postgres', 'PostgreSQL'],
+            ['redis', 'Redis'],
+            ['mysql', 'MySQL'],
+            ['mongo', 'MongoDB'],
+            ['mariadb', 'MariaDB'],
+            ['elasticsearch', 'Elasticsearch'],
+          ]).get(engine || '');
           const unit = {
             name,
-            technology: 'Docker',
+            technology: store || 'Docker Compose',
             description: 'Declared in ' + path + '.',
-            container_type: 'service',
+            container_type: store ? 'store' : 'service',
+            role: store
+              ? store === 'Redis'
+                ? 'Key-value store'
+                : 'Database'
+              : 'Compose service',
+            evidence: { source_file: path, line: 1 },
           };
           declared.set(name, unit);
           const build =
@@ -342,13 +387,15 @@ async function analyze(repo: string, archive: Blob) {
       );
       parsers.set(language, parser);
     }
-    const tree = parsers.get(language)!.parse(decoder.decode(files.get(file)!));
+    const text = decoder.decode(files.get(file)!);
+    const tree = parsers.get(language)!.parse(text);
     files.delete(file);
     if (tree) {
       try {
         if (tree.rootNode.hasError) coverage.syntax_warnings++;
         if (isTest(file)) coverage.test_files++;
         else {
+          facts.push(...factsFor(file, text));
           const symbols = granular
             ? extract(tree.rootNode, file, language)
             : [];
@@ -397,6 +444,7 @@ async function analyze(repo: string, archive: Blob) {
     scanned,
     coverage.eligible_sources - scanned,
     coverage,
+    facts,
   );
 }
 

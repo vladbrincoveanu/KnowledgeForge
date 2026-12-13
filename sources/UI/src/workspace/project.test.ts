@@ -1,5 +1,6 @@
 import { it, expect, describe } from 'vitest';
 import { projectMap, type Source } from './project';
+import { factsFor } from './evidence';
 import { projectView } from './view';
 import { includePath, isTest } from './sourceFiles';
 import { graphAnswer } from './questions';
@@ -63,6 +64,14 @@ describe('repository-wide map', () => {
         expect.objectContaining({ from: 'db', to: 'app' }),
       ]),
     );
+    const paths = m.components.flatMap((c) => c.files!);
+    expect(
+      m.cross_imports.map(([from, to, line]) => [paths[from], paths[to], line]),
+    ).toEqual([
+      ['src/db/index.ts', 'src/app/f1.ts', 1],
+      ['src/app/last.ts', 'src/db/index.ts', 1],
+      ['src/app/last.ts', 'src/db/index.ts', 2],
+    ]);
     const view = projectView('Component', m, [], 'checkout');
     expect(view.items).toHaveLength(2);
     expect(view.links).toHaveLength(2);
@@ -70,25 +79,100 @@ describe('repository-wide map', () => {
     expect(view.outgoing.get('app')?.map((e) => e.to)).toEqual(['db']);
     expect(projectView('Component', m, [], 'another').links).toEqual([]);
   });
-  it('keeps source evidence for actual client imports and internal Python packages', () => {
+  it('keeps imports as evidence without inventing actors, databases or external systems', () => {
     const m = scan([
       source('src/orders/api.py', 'orders.model', 'redis.asyncio', 'unknown'),
       source('src/orders/model.py', 'psycopg2'),
     ]);
-    expect(m.system_context.external_dependencies.map((c) => c.name)).toEqual([
-      'Redis',
-      'PostgreSQL',
-    ]);
+    expect(m.system_context.external_dependencies).toEqual([]);
+    expect(m.system_context.actors).toEqual([]);
     expect(m.relationships.components[0].evidence?.target_file).toBe(
       'src/orders/model.py',
     );
-    expect(m.relationships.context[0].evidence).toMatchObject({
-      line: 2,
-      source_file: 'src/orders/api.py',
-    });
-    const view = projectView('Context', m, [], '');
-    expect(view.items).toHaveLength(3);
-    expect(view.links).toHaveLength(2);
+    expect(m.client_references.map((c) => c.to)).toEqual([
+      'Redis',
+      'PostgreSQL',
+    ]);
+    expect(m.containers).toHaveLength(0);
+    expect(m.source_groups).toHaveLength(1);
+  });
+  it('reserves code symbols for a single component and records their local calls', () => {
+    const file = source('checkout.py');
+    file.symbols = ['submit', 'charge'].map((name, i) => ({
+      name,
+      kind: 'function',
+      language: 'python',
+      source: file.path,
+      line: i + 1,
+      calls: i ? [] : ['charge'],
+    }));
+    const m = scan([file, source('mailer.py')]);
+    expect(m.components.map((c) => c.name)).toEqual(['checkout', 'mailer']);
+    const code = projectView('Code', m, [], 'checkout', 'checkout');
+    expect(code.items.map((n) => n.name)).toEqual(['submit', 'charge']);
+    expect(code.links).toMatchObject([{ from: 'submit', to: 'charge' }]);
+    expect(m.relationships.components).toEqual([]);
+  });
+  it('keeps actors, browser, server, database and implementation in distinct scopes', () => {
+    const files = [
+      source('server.py'),
+      source('admin.ts'),
+      source('web/ui.ts'),
+    ];
+    const m = projectMap(
+      'acme/checkout',
+      files,
+      new Map([
+        [
+          'web',
+          {
+            name: 'web',
+            description: 'Client',
+            technology: 'TS',
+            container_type: 'inferred',
+          },
+        ],
+      ]),
+      new Map(),
+      [],
+      new Map(),
+      3,
+      0,
+      {
+        eligible_sources: 3,
+        archive_files: 4,
+        test_files: 0,
+        skipped_manifests: 0,
+        syntax_warnings: 0,
+      },
+      [
+        ...factsFor('README.md', 'A debugging platform for developers'),
+        ...factsFor(
+          'server.py',
+          "ROOT_URLCONF = 'routes'\nDATABASES = {\n 'ENGINE': 'django.db.backends.postgresql'\n}",
+        ),
+        ...factsFor('admin.ts', 'createRoot(admin)'),
+        ...factsFor('web/ui.ts', "createRoot(app)\nbaseUrl = '/api/v1/'"),
+      ],
+    );
+    const visible = (
+      level: 'Context' | 'Container' | 'Component',
+      owner = '',
+    ) =>
+      projectView(level, m, [], owner)
+        .items.map((n) => n.name)
+        .sort();
+    expect(visible('Context')).toEqual(['Developer', 'checkout']);
+    expect(visible('Container')).toEqual(['PostgreSQL', 'checkout', 'web']);
+    expect(m.containers.find((u) => u.name === 'checkout')?.role).toBe(
+      'Web application',
+    );
+    expect(m.relationships.containers).toMatchObject([
+      { from: 'web', to: 'checkout' },
+      { from: 'checkout', to: 'PostgreSQL' },
+    ]);
+    expect(visible('Component', 'web')).toEqual(['web/ui']);
+    expect(visible('Component', 'checkout')).toEqual(['admin', 'server']);
   });
   it('resolves workspace aliases and ignores unknown dependencies', () => {
     const m = scan(

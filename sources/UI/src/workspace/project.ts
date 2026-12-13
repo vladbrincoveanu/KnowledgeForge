@@ -1,3 +1,4 @@
+import { describeSystem, type Fact } from './evidence';
 import {
   buildMap,
   type Coverage,
@@ -173,6 +174,7 @@ export function projectMap(
   scanned: number,
   skipped: number,
   coverage: Coverage,
+  facts: Fact[] = [],
 ) {
   const name = baseName(repo);
   const groups = new Map<string, Source[]>();
@@ -189,7 +191,7 @@ export function projectMap(
           name: owner,
           technology: technology(file.language),
           description: 'Source files at the project root.',
-          container_type: 'inferred',
+          container_type: 'source',
         },
       );
     const group = groups.get(owner) ?? [];
@@ -215,7 +217,20 @@ export function projectMap(
     skipped,
     coverage,
   );
+  // A symbol belongs to the code view. C4 components always represent
+  // groups of functionality, even when the project is small.
+  const symbolsByFile = new Map<string, Module[]>();
+  for (const symbol of map.components) {
+    const group = symbolsByFile.get(symbol.source_file) ?? [];
+    group.push(symbol);
+    symbolsByFile.set(symbol.source_file, group);
+  }
+  const calls = map.relationships.components;
+  map.components = [];
+  map.relationships.components = [];
   const modules = new Map<string, string>();
+  const fileIndex = new Map<string, number>();
+  const areasByFile = new Map<string, Module>();
   const languages = new Map<string, number>();
   const usedNames = new Set<string>();
   for (const [container, files] of groups) {
@@ -226,21 +241,12 @@ export function projectMap(
       languages.set(lang, (languages.get(lang) ?? 0) + 1);
     }
     const unit = declared.get(container)!;
-    if (unit.container_type === 'inferred') {
+    if (unit.container_type !== 'service' && unit.container_type !== 'store') {
       unit.technology = [...counts]
         .sort((a, b) => b[1] - a[1])
         .slice(0, 2)
         .map(([lang]) => lang)
         .join(' · ');
-    }
-    if (granular) {
-      for (const f of files)
-        if (f.symbols.length === 1)
-          modules.set(
-            f.path,
-            map.components.find((c) => c.source_file === f.path)?.name ?? '',
-          );
-      continue;
     }
     const key = moduleKey(files);
     const areas = new Map<string, Module>();
@@ -249,9 +255,9 @@ export function projectMap(
       let component = areas.get(area);
       if (!component) {
         let title = area;
-        if (usedNames.has(title)) title = container + '/' + area;
-        while (usedNames.has(title)) title += '/';
-        usedNames.add(title);
+        if (usedNames.has(title.toLowerCase())) title = container + '/' + area;
+        while (usedNames.has(title.toLowerCase())) title += '/';
+        usedNames.add(title.toLowerCase());
         component = {
           name: title,
           container,
@@ -265,7 +271,19 @@ export function projectMap(
         areas.set(area, component);
         map.components.push(component);
       }
+      fileIndex.set(f.path, component.files!.length);
+      areasByFile.set(f.path, component);
       component.files!.push(f.path);
+      const definitions = symbolsByFile.get(f.path);
+      if (
+        definitions &&
+        !definitions.every((d) => d.component_type === 'module')
+      ) {
+        component.symbols = definitions;
+        component.calls = calls.filter(
+          (c) => c.evidence?.source_file === f.path,
+        );
+      }
       modules.set(f.path, component.name);
     }
     for (const area of areas.values()) {
@@ -276,8 +294,13 @@ export function projectMap(
           : n.toLocaleString('en-US') + ' source files in ' + container + '.';
     }
   }
+  const globalIndex = new Map(
+    map.components
+      .flatMap((c) => c.files ?? [])
+      .map((file, index) => [file, index]),
+  );
   const resolve = resolver(sources, aliases);
-  const context = new Map<string, Link>(),
+  const clientsByOwner = new Map<string, Link>(),
     containers = new Map<string, Link>(),
     components = new Map<string, Link>();
   for (const file of sources)
@@ -302,8 +325,8 @@ export function projectMap(
           ' L' +
           line +
           '. This indicates a code dependency. Runtime use is unverified.';
-        connect(context, {
-          from: name,
+        connect(clientsByOwner, {
+          from: modules.get(file.path)!,
           to: client,
           label: 'imports client',
           description,
@@ -315,7 +338,20 @@ export function projectMap(
       const names = cross ? parent : modules;
       const from = names.get(file.path),
         to = names.get(target.path);
+      if (!cross && from === to && file.path !== target.path) {
+        const area = areasByFile.get(file.path)!;
+        (area.imports ??= []).push([
+          fileIndex.get(file.path)!,
+          fileIndex.get(target.path)!,
+          line,
+        ]);
+      }
       if (!from || !to || from === to) continue;
+      map.cross_imports.push([
+        globalIndex.get(file.path)!,
+        globalIndex.get(target.path)!,
+        line,
+      ]);
       connect(cross ? containers : components, {
         from,
         to,
@@ -324,37 +360,14 @@ export function projectMap(
         evidence,
       });
     }
-  map.relationships.context = [...context.values()];
-  map.system_context.external_dependencies = map.relationships.context.map(
-    (e) => ({
-      name: e.to,
-      description: e.description,
-      source_file: e.evidence!.source_file,
-      line: e.evidence!.line,
-    }),
-  );
-  map.relationships.containers.push(...containers.values());
+  map.client_references = [...clientsByOwner.values()];
+  // An import across build targets is not proof of network traffic.
+  map.source_dependencies = [...containers.values()];
+  describeSystem(map, facts, parent);
   map.relationships.components.push(...components.values());
   map.system_context.languages = [...languages]
     .sort((a, b) => b[1] - a[1])
     .map(([language]) => ({ language }));
   map.metadata.total_components = map.components.length;
-  const areas = map.components
-    .slice()
-    .sort((a, b) => (b.files?.length ?? 0) - (a.files?.length ?? 0))
-    .slice(0, 3)
-    .map((c) => c.name);
-  map.system_context.purpose = granular
-    ? 'The map shows classes, functions and modules found in ' + name + '.'
-    : areas.length
-      ? 'The largest source groups in ' +
-        name +
-        ' are ' +
-        areas.join(', ') +
-        '.'
-      : 'Containers from the project manifests.';
-  if (!map.relationships.context.length)
-    map.system_context.purpose +=
-      ' No supported external client imports were found.';
   return map;
 }

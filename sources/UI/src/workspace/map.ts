@@ -27,6 +27,10 @@ export interface Module {
   source_file: string;
   description: string;
   files?: string[];
+  // Local indexes into files, followed by the import's source line.
+  imports?: [number, number, number][];
+  symbols?: Module[];
+  calls?: Link[];
   line?: number;
 }
 // Serializable subset shared with the C4 viewer and the stdio MCP reader.
@@ -39,6 +43,8 @@ export interface SymbolInfo {
   kind: string;
 }
 export interface Unit {
+  role?: string;
+  evidence?: Evidence;
   name: string;
   technology: string;
   description: string;
@@ -180,11 +186,16 @@ export function buildMap(
     components.length +
     ' components.';
   return {
-    c4_model_version: '1.0',
+    c4_model_version: '1.1',
+    // Cross-module source and target indexes in components.flatMap(c => c.files), then line.
+    cross_imports: [] as [number, number, number][],
+    source_groups: [] as Unit[],
+    client_references: [] as Link[],
+    source_dependencies: [] as Link[],
     system_context: {
       name,
       purpose,
-      actors: [],
+      actors: [] as External[],
       external_dependencies: [] as External[],
       languages: [...new Set(symbols.map((s) => s.language))].map(
         (language) => ({ language }),

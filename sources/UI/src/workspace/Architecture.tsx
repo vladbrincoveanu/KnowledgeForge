@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowDownLeft,
+  ArrowLeft,
+  User,
   ArrowUpRight,
   ArrowRight,
   ArrowUp,
@@ -40,8 +42,11 @@ import {
   type Level,
 } from './view';
 import './Architecture.scss';
+import { ScopeDiagram, CodeDiagram } from './ScopeDiagram';
 
 function icon(item: Item) {
+  if (item.kind === 'person') return User;
+  if (item.kind === 'store') return Database;
   if (item.kind === 'external')
     return /Redis|PostgreSQL|MySQL|MongoDB|ClickHouse/.test(item.name)
       ? Database
@@ -83,14 +88,14 @@ function Diagram({
   selected,
   select,
   level,
-  drill,
+  scope,
   showAll,
 }: {
   view: View;
   selected: Item;
   select: (id: string) => void;
   level: Level;
-  drill?: () => void;
+  scope: string;
   showAll: () => void;
 }) {
   const [page, setPage] = useState(0);
@@ -103,11 +108,7 @@ function Diagram({
   const related = [...neighbors.keys()].map((id) => view.byId.get(id)!);
   const connected = related.length > 0;
   const set = connected ? related : view.items;
-  const size = connected
-    ? level === 'Context' && set.length === 5
-      ? 5
-      : 4
-    : 6;
+  const size = connected ? 4 : 6;
   const visible = set.slice(page * size, (page + 1) * size);
   const tile = (item: Item) => (
     <Tile
@@ -118,7 +119,16 @@ function Diagram({
     />
   );
   return (
-    <div className="arch-stage">
+    <div
+      className={
+        level === 'Component' ? 'arch-stage component-scope' : 'arch-stage'
+      }
+    >
+      {level === 'Component' && (
+        <div className="scope-component-label">
+          <Server size={16} /> {scope}
+        </div>
+      )}
       <div className="arch-canvas">
         {connected ? (
           <div
@@ -184,33 +194,12 @@ function Diagram({
         ) : (
           <div className="arch-unlinked">
             <div className="arch-grid">{visible.map(tile)}</div>
-            {level === 'Context' && (
-              <p>
-                No external client imports identified.{' '}
-                {drill && (
-                  <button onClick={drill}>
-                    Explore containers <ArrowRight size={15} />
-                  </button>
-                )}
-              </p>
-            )}
-            {level === 'Container' && (
-              <p>
-                No connections recorded for this container.{' '}
-                {drill && (
-                  <button onClick={drill}>
-                    Explore components <ArrowRight size={15} />
-                  </button>
-                )}
-              </p>
-            )}
             {level === 'Portfolio' && (
               <p>Choose a repository to explore its system context.</p>
             )}
-            {level === 'Component' && (
+            {(level === 'Component' || level === 'Code') && (
               <p>
-                No connections recorded for this component in the selected
-                container.
+                No connections recorded for this module in the selected scope.
               </p>
             )}
           </div>
@@ -433,7 +422,7 @@ function Inspector({
             <div className="arch-evidence" key={i}>
               <button onClick={() => select(target)}>
                 <TargetIcon size={16} />
-                <span>{target}</span>
+                <span>{view.byId.get(target)?.name}</span>
                 <small>{link.label.replaceAll('_', ' ')}</small>
                 <ChevronRight size={15} />
               </button>
@@ -504,6 +493,26 @@ function Inspector({
             </>
           )}
           {item.file && !item.files && source(item.file, item.line)}
+          {item.kind === 'component' &&
+            map.client_references
+              ?.filter((r) => r.from === item.id)
+              .map((r) => (
+                <div key={r.to} className="arch-ref">
+                  Client import · {r.to}{' '}
+                  {r.evidence &&
+                    source(r.evidence.source_file, r.evidence.line)}
+                </div>
+              ))}
+          {item.kind === 'container' &&
+            map.source_dependencies
+              ?.filter((r) => r.from === item.id)
+              .map((r) => (
+                <div key={r.to} className="arch-ref">
+                  Source import from {r.to} · runtime unverified{' '}
+                  {r.evidence &&
+                    source(r.evidence.source_file, r.evidence.line)}
+                </div>
+              ))}
           {section(view.outgoing.get(item.id)!, false)}
           {section(view.incoming.get(item.id)!, true)}
           {item.files && (
@@ -534,7 +543,14 @@ function Inspector({
 export default function Architecture() {
   // Keep repository identifiers and private container names out of request URLs.
   const navigate = useNavigate();
-  const { state } = useLocation();
+  const { state, key } = useLocation();
+  const previous = useRef(
+    new Map<
+      string,
+      { id: string; mode: 'Diagram' | 'Data'; chat: boolean; search: string }
+    >(),
+  );
+  const mcp = useRef<HTMLDialogElement>(null);
   const projects = useMemo(() => listMaps(), []);
   const active =
     projects.find((p) => p.task_id === state?.project) ?? projects[0];
@@ -545,14 +561,21 @@ export default function Architecture() {
   const [chat, setChat] = useState(false);
   const [coverageOpen, setCoverageOpen] = useState(false);
   const [selectedId, setSelectedId] = useState('');
+  const scopes = [...map.containers, ...(map.source_groups ?? [])];
   const container =
-    map.containers.find((c) => c.name === state?.container)?.name ??
+    scopes.find((c) => c.name === state?.container)?.name ??
     map.components[0]?.container ??
     map.containers[0]?.name ??
     '';
+  const component =
+    map.components.find(
+      (c) => c.container === container && c.name === state?.component,
+    )?.name ??
+    map.components.find((c) => c.container === container)?.name ??
+    '';
   const view = useMemo(
-    () => projectView(level, map, projects, container),
-    [level, map, projects, container],
+    () => projectView(level, map, projects, container, component),
+    [level, map, projects, container, component],
   );
   const selected =
     view.byId.get(selectedId) ??
@@ -560,15 +583,30 @@ export default function Architecture() {
     view.items[0];
   const { metadata } = map;
   const coverage = metadata.coverage;
-  const go = (target: Level, project = active.task_id, scope = '') => {
-    navigate('/code-architecture', {
-      state: { project, level: target, container: scope },
-    });
-    setSearch('');
-    setMode('Diagram');
-    setSelectedId('');
-    setChat(false);
+  React.useLayoutEffect(() => {
+    const saved = previous.current.get(key);
+    setSelectedId(saved?.id ?? '');
+    setMode(saved?.mode ?? 'Diagram');
+    setSearch(saved?.search ?? '');
+    setChat(saved?.chat ?? false);
     setCoverageOpen(false);
+  }, [key]);
+  const go = (
+    target: Level,
+    project = active.task_id,
+    scope = '',
+    module = '',
+  ) => {
+    previous.current.set(key, { id: selected?.id ?? '', mode, chat, search });
+    navigate('/code-architecture', {
+      state: {
+        project,
+        level: target,
+        container: scope,
+        component: module,
+        parent: level,
+      },
+    });
   };
   const select = (id: string) => {
     if (level === 'Portfolio') {
@@ -585,17 +623,43 @@ export default function Architecture() {
       : level === 'Context' && selected?.kind === 'project'
         ? 'Explore containers'
         : level === 'Container' &&
-            map.components.some((c) => c.container === selected?.name)
+            map.components.some((c) => c.container === selected?.id)
           ? 'Explore components'
-          : undefined;
+          : level === 'Component' && selected
+            ? 'Explore code'
+            : undefined;
   const drill = next
     ? () =>
         go(
           levels[levels.indexOf(level) + 1],
           active.task_id,
-          level === 'Container' ? selected.name : '',
+          level === 'Container'
+            ? selected.id
+            : level === 'Component'
+              ? container
+              : '',
+          level === 'Component' ? selected.id : '',
         )
     : undefined;
+  const goLevel = (target: Level) => {
+    if (target === level) return;
+    const scoped = target === 'Code' || target === 'Component';
+    const dest =
+      scoped &&
+      level === 'Container' &&
+      selected &&
+      map.components.some((c) => c.container === selected.id)
+        ? selected.id
+        : container;
+    go(
+      target,
+      active.task_id,
+      scoped ? dest : '',
+      target === 'Code' && level === 'Component' && selected
+        ? selected.id
+        : component,
+    );
+  };
   const query = search.toLowerCase().trim();
   const results = useMemo(() => {
     if (!query) return view.items;
@@ -618,49 +682,65 @@ export default function Architecture() {
     Portfolio: 'repository',
     Context: 'system',
     Container: 'container',
-    Component: 'component',
+    Component: map.source_groups?.some((u) => u.name === container)
+      ? 'module'
+      : 'component',
+    Code: view.items[0]?.type === 'Source file' ? 'file' : 'symbol',
   };
   const titles = {
     Portfolio: 'Repository portfolio',
     Context: 'System context',
     Container: 'Containers',
     Component: 'Components',
+    Code: 'Code',
   };
-  const scopeKey = [level, container, active.task_id, selected?.id].join('|');
+  const scopeKey = [
+    level,
+    container,
+    component,
+    active.task_id,
+    selected?.id,
+  ].join('|');
   return (
     <div className="arch">
       <div className="arch-bar">
-        <label className="arch-project">
-          <FolderGit2 size={19} />
-          <select
-            aria-label="Repository"
-            value={active.task_id}
-            onChange={(e) => go('Context', e.target.value)}
+        <div className="arch-project-wrap">
+          <button
+            className="arch-back"
+            title={'Back to ' + (state?.parent ?? 'Workspace')}
+            onClick={() =>
+              state?.parent ? navigate(-1) : navigate('/workspace')
+            }
           >
-            {projects.map((p) => (
-              <option key={p.task_id} value={p.task_id}>
-                {p.repo_name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={16} />
-        </label>
+            <ArrowLeft size={17} /> Back
+          </button>
+          <label className="arch-project">
+            <FolderGit2 size={19} />
+            <select
+              aria-label="Repository"
+              value={active.task_id}
+              onChange={(e) => go('Context', e.target.value)}
+            >
+              {projects.map((p) => (
+                <option key={p.task_id} value={p.task_id}>
+                  {p.repo_name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={16} />
+          </label>
+        </div>
         <div className="arch-segment arch-levels">
           {levels.map((l) => (
             <button
               key={l}
               aria-pressed={level === l}
-              onClick={() =>
-                go(
-                  l,
-                  active.task_id,
-                  l === 'Component' && level === 'Container' && selected
-                    ? selected.id
-                    : l === 'Component'
-                      ? container
-                      : '',
-                )
+              title={
+                l === 'Portfolio'
+                  ? 'Saved repositories'
+                  : 'C4 level ' + levels.indexOf(l)
               }
+              onClick={() => goLevel(l)}
             >
               {l}
             </button>
@@ -668,22 +748,71 @@ export default function Architecture() {
         </div>
         <button
           className="arch-download"
-          title="Download C4 JSON for MCP"
-          onClick={() => saveMapFile(active.task_id)}
+          onClick={() => mcp.current?.showModal()}
         >
-          <Download size={16} /> <span>Export</span> MCP
+          <Download size={16} /> MCP
         </button>
+        <dialog ref={mcp} className="arch-mcp">
+          <form method="dialog">
+            <h2>Use this map with MCP</h2>
+            <button aria-label="Close MCP setup">
+              <X size={20} />
+            </button>
+          </form>
+          <p>
+            Download a snapshot of {active.repo_name}. It contains paths, names
+            and relationships. Only share it with a trusted reviewer.
+          </p>
+          <button
+            className="arch-primary"
+            onClick={() => saveMapFile(active.task_id)}
+          >
+            <Download size={16} />
+            Download C4 JSON
+          </button>
+          <h3>Local MCP client</h3>
+          <p>
+            From the KnowledgeForge checkout, use this stdio command with the
+            absolute paths to the script and your saved map.
+          </p>
+          <code>uv run --script scripts/map_mcp.py /path/to/map.json</code>
+          <h3>Review a diff</h3>
+          <p>
+            Ask your client to call <b>review_diff</b> with changed paths. Or
+            run this in the repository under review with a map of the merge
+            base.
+          </p>
+          <code>
+            uv run /path/to/KnowledgeForge/scripts/review_mr.py
+            /path/to/map.json --base origin/main
+          </code>
+        </dialog>
       </div>
       <div className="arch-layout">
         <div className="arch-main">
           <div className="arch-heading">
             <div>
-              <h1>{titles[level]}</h1>
+              <h1>
+                {level === 'Component' &&
+                map.source_groups?.some((u) => u.name === container)
+                  ? 'Source modules'
+                  : titles[level]}
+              </h1>
               <p data-testid="map-summary">
                 {level === 'Portfolio'
                   ? number(view.items.length) +
                     (view.items.length === 1 ? ' repository' : ' repositories')
-                  : plural(view.items.length, nouns[level]) +
+                  : (level === 'Context'
+                      ? plural(
+                          view.items.filter((i) => i.kind !== 'person').length,
+                          'system',
+                        ) +
+                        ' · ' +
+                        plural(
+                          view.items.filter((i) => i.kind === 'person').length,
+                          'role',
+                        )
+                      : plural(view.items.length, nouns[level])) +
                     ' · ' +
                     plural(view.links.length, 'connection')}
               </p>
@@ -731,19 +860,46 @@ export default function Architecture() {
             </div>
           </div>
           <div className="arch-sub">
-            {level === 'Component' && (
+            {(level === 'Component' || level === 'Code') && (
               <label>
                 <Layers size={15} />
                 <select
-                  aria-label="Container scope"
+                  aria-label={
+                    map.source_groups?.some((u) => u.name === container)
+                      ? 'Source group'
+                      : 'Container scope'
+                  }
                   value={container}
                   onChange={(e) =>
                     go('Component', active.task_id, e.target.value)
                   }
                 >
-                  {map.containers.map((c) => (
-                    <option key={c.name}>{c.name}</option>
-                  ))}
+                  {scopes
+                    .filter((c) =>
+                      map.components.some((m) => m.container === c.name),
+                    )
+                    .map((c) => (
+                      <option key={c.name}>{c.name}</option>
+                    ))}
+                </select>
+                <ChevronDown size={14} />
+              </label>
+            )}
+            {level === 'Code' && component && (
+              <label>
+                <Box size={15} />
+                <select
+                  aria-label="Component scope"
+                  value={component}
+                  onChange={(e) =>
+                    go('Code', active.task_id, container, e.target.value)
+                  }
+                >
+                  {map.components
+                    .filter((c) => c.container === container)
+                    .map((c) => (
+                      <option key={c.name}>{c.name}</option>
+                    ))}
                 </select>
                 <ChevronDown size={14} />
               </label>
@@ -759,7 +915,7 @@ export default function Architecture() {
                 ) : (
                   <CheckCircle2 size={15} />
                 )}{' '}
-                {coverage?.archive_files
+                {coverage?.archive_files && map.c4_model_version === '1.1'
                   ? metadata.scan_summary
                   : 'Previous scan · Rescan in Workspace'}{' '}
                 <Info size={14} />
@@ -799,8 +955,24 @@ export default function Architecture() {
           )}
           {!selected ? (
             <div className="arch-empty">
-              No components found in this container. Choose another container
-              above.
+              {level === 'Container' ? (
+                <div>
+                  <p>
+                    No application or data store could be identified from this
+                    scan.
+                  </p>
+                  {map.components.length > 0 && (
+                    <button
+                      className="arch-primary"
+                      onClick={() => goLevel('Component')}
+                    >
+                      Browse source modules <ArrowRight size={16} />
+                    </button>
+                  )}
+                </div>
+              ) : (
+                'No implementation found in this scope.'
+              )}
             </div>
           ) : query || mode === 'Data' ? (
             <div className="arch-data" key={level + container + query}>
@@ -857,6 +1029,22 @@ export default function Architecture() {
                 </div>
               )}
             </div>
+          ) : level === 'Container' || level === 'Context' ? (
+            <ScopeDiagram
+              view={view}
+              selected={selected}
+              select={select}
+              scope={map.system_context.name}
+              context={level === 'Context'}
+            />
+          ) : level === 'Code' ? (
+            <CodeDiagram
+              key={component}
+              view={view}
+              selected={selected}
+              select={select}
+              scope={component}
+            />
           ) : (
             <Diagram
               key={scopeKey}
@@ -864,7 +1052,12 @@ export default function Architecture() {
               selected={selected}
               select={select}
               level={level}
-              drill={drill}
+              scope={
+                container +
+                (map.source_groups?.some((u) => u.name === container)
+                  ? ' · Source group, deployment unknown'
+                  : ' · Container boundary')
+              }
               showAll={() => setMode('Data')}
             />
           )}

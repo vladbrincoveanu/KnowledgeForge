@@ -1,10 +1,12 @@
 import type { BrowserMap, Link } from './map';
+import { unitType } from './evidence';
 import type { listMaps } from './session';
 export const levels = [
   'Portfolio',
   'Context',
   'Container',
   'Component',
+  'Code',
 ] as const;
 export type Level = (typeof levels)[number];
 export type Project = ReturnType<typeof listMaps>[number];
@@ -17,7 +19,14 @@ export interface Item {
   file?: string;
   line?: number;
   files?: string[];
-  kind: 'project' | 'external' | 'container' | 'component';
+  kind:
+    | 'project'
+    | 'external'
+    | 'container'
+    | 'component'
+    | 'person'
+    | 'code'
+    | 'store';
 }
 export const number = (n: number) => n.toLocaleString('en-US');
 export const plural = (n: number, what: string) =>
@@ -28,6 +37,7 @@ export function projectView(
   map: BrowserMap,
   projects: Project[],
   container: string,
+  component?: string,
 ) {
   const {
     system_context: system,
@@ -56,19 +66,28 @@ export function projectView(
         name: system.name,
         type: 'Software system',
         kind: 'project',
-        subtitle:
-          plural(containers.length, 'container') +
-          ' · ' +
-          plural(components.length, 'component'),
+        subtitle: system.purpose,
         description: system.purpose,
       },
+      ...(system.actors ?? []).map(
+        (person): Item => ({
+          id: person.name,
+          name: person.name,
+          type: 'Person',
+          kind: 'person',
+          subtitle: person.description,
+          description: person.description,
+          file: person.source_file,
+          line: person.line,
+        }),
+      ),
       ...system.external_dependencies.map(
         (ext): Item => ({
           id: ext.name,
           name: ext.name,
           kind: 'external',
           type: 'External system',
-          subtitle: 'Client import',
+          subtitle: ext.description.split('.')[0],
           description: ext.description,
           file: ext.source_file,
           line: ext.line,
@@ -80,11 +99,10 @@ export function projectView(
     items = containers.map((c) => ({
       id: c.name,
       name: c.name,
-      type:
-        c.container_type === 'inferred'
-          ? 'Inferred container'
-          : 'Compose service',
-      kind: 'container',
+      type: unitType(c),
+      kind: c.container_type === 'store' ? 'store' : 'container',
+      file: c.evidence?.source_file,
+      line: c.evidence?.line,
       subtitle: c.technology,
       description:
         c.description +
@@ -96,7 +114,7 @@ export function projectView(
         '.',
     }));
     links = edges.containers;
-  } else {
+  } else if (level === 'Component') {
     items = components
       .filter((c) => c.container === container)
       .map((c) => ({
@@ -113,6 +131,41 @@ export function projectView(
           : c.language,
       }));
     links = edges.components;
+  } else {
+    const owner = components.find(
+      (c) => c.container === container && c.name === component,
+    );
+    if (owner?.symbols?.length) {
+      items = owner.symbols.map((sym) => ({
+        id: sym.name,
+        name: sym.name,
+        type: sym.component_type,
+        kind: 'code',
+        subtitle: sym.language,
+        description: sym.description,
+        file: sym.source_file,
+        line: sym.line,
+      }));
+      links = owner.calls ?? [];
+    } else if (owner) {
+      const files = owner.files ?? [owner.source_file];
+      items = files.map((file) => ({
+        id: file,
+        name: file.split('/').pop()!,
+        type: 'Source file',
+        kind: 'code',
+        subtitle: file,
+        description: 'File in ' + owner.name + '.',
+        file,
+      }));
+      links = (owner.imports ?? []).map(([from, to, line]) => ({
+        from: files[from],
+        to: files[to],
+        label: 'imports',
+        description: files[from] + ' L' + line + ' imports ' + files[to] + '.',
+        evidence: { source_file: files[from], line, target_file: files[to] },
+      }));
+    }
   }
   const byId = new Map(items.map((item) => [item.id, item]));
   const incoming = new Map(items.map((item) => [item.id, [] as Link[]]));
@@ -127,7 +180,7 @@ export function projectView(
   const weight = (link: Link) => link.evidence?.references ?? 1;
   for (const list of [...incoming.values(), ...outgoing.values()])
     list.sort((a, b) => weight(b) - weight(a));
-  if (level === 'Component' || level === 'Container')
+  if (level === 'Component' || level === 'Container' || level === 'Code')
     items.sort((a, b) => degree(b.id) - degree(a.id));
   return { items, links, incoming, outgoing, byId };
 }

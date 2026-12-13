@@ -46,13 +46,16 @@ export function listMaps() {
     system_name: map.system_context.name,
     completed_at: at,
     container_names: map.containers.map((item) => item.name),
-    external_system_names: [],
+    external_system_names: map.system_context.external_dependencies.map(
+      (item) => item.name,
+    ),
     containers_count: map.containers.length,
     components_count: map.components.length,
     url: url ?? repo,
-    summary: map.metadata.coverage?.archive_files
-      ? map.metadata.scan_summary
-      : 'Previous scan · Rescan for updated coverage',
+    summary:
+      map.c4_model_version === '1.1' && map.metadata.coverage?.archive_files
+        ? map.metadata.scan_summary
+        : 'Previous scan · Rescan for updated coverage',
   }));
 }
 export function saveMapFile(id: string) {

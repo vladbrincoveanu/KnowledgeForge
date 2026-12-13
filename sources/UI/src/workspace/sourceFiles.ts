@@ -49,7 +49,8 @@ export function includePath(path: string) {
       path,
     ) &&
     !/(^\.env|\.min\.)/i.test(base) &&
-    (manifests.has(base) ||
+    (/^readme\.md$/i.test(base) ||
+      manifests.has(base) ||
       compose.test(base) ||
       Object.hasOwn(types, base.split('.').pop()!.toLowerCase()))
   );
