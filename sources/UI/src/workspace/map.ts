@@ -1,3 +1,4 @@
+import type { TreeCoverage } from './githubTree';
 // Serializable subset shared with the C4 viewer and the stdio MCP reader.
 export interface SymbolInfo {
   name: string;
@@ -35,6 +36,7 @@ export function buildMap(
   declared: Map<string, Unit>,
   scanned: number,
   skipped: number,
+  coverage?: TreeCoverage,
 ) {
   const name = repo.split('/').pop()!;
   const fallback: Unit = {
@@ -121,16 +123,29 @@ export function buildMap(
     throw new Error(
       'More than 80 containers detected. Scan a smaller project folder.',
     );
+  const partial = !!(
+    skipped ||
+    coverage?.tree_truncated ||
+    coverage?.read_failures ||
+    coverage?.omitted_manifests
+  );
+  const scope = coverage
+    ? (partial ? 'Partial scan · ' : '') +
+      scanned.toLocaleString('en-US') +
+      ' of ' +
+      coverage.eligible_sources.toLocaleString('en-US') +
+      ' eligible source files' +
+      (coverage.tree_truncated ? ' in a truncated GitHub listing' : '')
+    : scanned +
+      ' source files scanned' +
+      (skipped ? ' · ' + skipped + ' skipped due to size or scan limits' : '');
   const purpose =
-    scanned +
-    ' source files analyzed. ' +
+    scope +
+    '. ' +
     containers.length +
     ' deployable units and ' +
     components.length +
-    ' representative components.' +
-    (skipped
-      ? ' ' + skipped + ' files skipped due to size or scan limits.'
-      : '');
+    ' representative components.';
   return {
     c4_model_version: '1.0',
     system_context: {
@@ -154,6 +169,9 @@ export function buildMap(
     metadata: {
       repo_name: repo,
       extraction_approach: 'browser_ast',
+      coverage,
+      partial,
+      scan_summary: scope,
       files_scanned: scanned,
       files_skipped: skipped,
       total_containers: containers.length,

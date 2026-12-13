@@ -92,7 +92,7 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
           url: item.url,
           taskId: item.task_id,
           status: "completed",
-          message: "Saved in this tab",
+          message: item.summary ?? "Saved in this tab",
           containersCount: item.containers_count,
           componentsCount: item.components_count,
           progress: 1,
@@ -193,22 +193,16 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
           url,
           repo.archive,
           controller.signal,
-          (progress) =>
-            update({ message: "Analyzing source files…", progress }),
+          (progress, message = "Analyzing source files…") =>
+            update({ message, progress }),
         );
-        const { files_skipped: skipped, files_scanned: scanned } = map.metadata;
         update({
           status: "completed",
           taskId: id,
           progress: 1,
           containersCount: map.containers.length,
           componentsCount: map.components.length,
-          message:
-            scanned +
-            " source files scanned" +
-            (skipped
-              ? " · " + skipped + " skipped due to size or scan limits"
-              : ""),
+          message: map.metadata.scan_summary,
         });
         return id;
       } catch (err) {

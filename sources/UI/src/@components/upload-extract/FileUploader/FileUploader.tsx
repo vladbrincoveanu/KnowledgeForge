@@ -120,8 +120,8 @@ const FileUploader: React.FC<FileUploaderProps> = ({ showNotification }) => {
                 Use an example repository
               </button>
               <p>
-                Public GitHub archives up to 4 MB. For private projects, select
-                Local Folder. Files stay in this tab.
+                Large repositories get a partial scan across project folders.
+                For private code, use Local Folder. Files stay in this tab.
               </p>
             </div>
           ) : (

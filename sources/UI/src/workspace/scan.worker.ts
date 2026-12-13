@@ -14,6 +14,16 @@ import language10 from '@vscode/tree-sitter-wasm/wasm/tree-sitter-c-sharp.wasm?u
 import { unzipSync } from 'fflate';
 import { parse } from 'yaml';
 import { buildMap, type SymbolInfo, type Unit } from './map';
+import {
+  MB,
+  fileLimit,
+  scanLimit,
+  includePath,
+  manifests,
+  compose,
+  isCode,
+} from './sourceFiles';
+import { loadGitHubTree } from './githubTree';
 
 const grammar: Record<string, string> = {
   python: language0,
@@ -28,39 +38,6 @@ const grammar: Record<string, string> = {
   cpp: language9,
   'c-sharp': language10,
 };
-const types: Record<string, string> = {
-  py: 'python',
-  js: 'javascript',
-  jsx: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  ts: 'typescript',
-  tsx: 'tsx',
-  go: 'go',
-  java: 'java',
-  php: 'php',
-  rs: 'rust',
-  rb: 'ruby',
-  cpp: 'cpp',
-  cc: 'cpp',
-  cs: 'c-sharp',
-};
-const manifests = new Map(
-  Object.entries({
-    'package.json': 'Node.js',
-    'go.mod': 'Go',
-    'pyproject.toml': 'Python',
-    'requirements.txt': 'Python',
-    'pom.xml': 'Java',
-    'build.gradle': 'Gradle',
-    'Cargo.toml': 'Rust',
-    Gemfile: 'Ruby',
-    Dockerfile: 'Docker',
-    'composer.json': 'PHP',
-  }),
-);
-const compose = /^(docker-)?compose\.ya?ml$/i;
-const isCode = (path: string) => types[path.split('.').pop()!.toLowerCase()];
 const definitions = [
   'class_definition',
   'class_declaration',
@@ -129,8 +106,7 @@ function extract(node: Node, file: string, language: string) {
   return result;
 }
 
-const MB = 1024 * 1024;
-async function analyze(repo: string, archive: Blob) {
+async function unpack(archive: Blob) {
   if (archive.size > 40 * MB)
     throw new Error('Choose a smaller folder or ZIP under 40 MB.');
   let count = 0,
@@ -146,25 +122,10 @@ async function analyze(repo: string, archive: Blob) {
           /(^\/|\\|(^|\/)\.\.(\/|$)|(^|\/)__proto__(\/|$))/.test(path)
         )
           throw Error();
-        const base = path.split('/').pop()!;
+        if (!includePath(path)) return false;
         if (
-          !base ||
-          /(^|\/)(\.git|\.venv|\.cache|node_modules|__pycache__|vendor|build|dist|target|tests?|__tests__|fixtures|coverage|\.next|venv)\//i.test(
-            path,
-          )
-        )
-          return false;
-        if (/(^\.env|^test_|\.d\.ts$|\.min\.|[._](test|spec)\.)/i.test(base))
-          return false;
-        if (
-          !manifests.has(base) &&
-          !compose.test(base) &&
-          !Object.hasOwn(grammar, isCode(path))
-        )
-          return false;
-        if (
-          entry.originalSize > 512 * 1024 ||
-          total + entry.originalSize > 16 * MB
+          entry.originalSize > fileLimit ||
+          total + entry.originalSize > scanLimit
         ) {
           skipped++;
           return false;
@@ -181,6 +142,18 @@ async function analyze(repo: string, archive: Blob) {
   const keys = Object.keys(files);
   const common = keys[0]?.split('/')[0] + '/';
   const trim = keys.every((k) => k.startsWith(common)) ? common.length : 0;
+  return { files, trim, skipped, coverage: undefined };
+}
+
+async function analyze(repo: string, archive?: Blob) {
+  const input = archive
+    ? await unpack(archive)
+    : await loadGitHubTree(repo, (progress, message) =>
+        self.postMessage({ progress: progress * 0.8, message }),
+      );
+  const { files, trim, coverage } = input;
+  let skipped = input.skipped;
+  const keys = Object.keys(files);
   const units = new Map<string, Unit>(),
     declared = new Map<string, Unit>();
   const links: {
@@ -294,25 +267,41 @@ async function analyze(repo: string, archive: Blob) {
     }
     scanned++;
     if (scanned % 10 === 0)
-      self.postMessage({ progress: scanned / Math.min(500, sources.length) });
+      self.postMessage({
+        progress:
+          (coverage ? 0.8 : 0) +
+          ((coverage ? 0.2 : 1) * scanned) / Math.min(500, sources.length),
+      });
   }
   for (const parser of parsers.values()) parser.delete();
-  return buildMap(repo, symbols, units, links, declared, scanned, skipped);
+  return buildMap(
+    repo,
+    symbols,
+    units,
+    links,
+    declared,
+    scanned,
+    skipped,
+    coverage,
+  );
 }
 
 self.onmessage = async ({
   data,
 }: {
-  data: { repo: string; archive: Blob };
+  data: { repo: string; archive?: Blob };
 }) => {
   try {
     self.postMessage({ map: await analyze(data.repo, data.archive) });
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     self.postMessage({
-      error: /^(Choose |Cannot read|No supported|More than )/.test(message)
-        ? message
-        : 'Could not parse this project. Try a smaller folder or reload the workspace.',
+      error:
+        /^(Choose |Cannot read|No supported|More than |GitHub |Could not read)/.test(
+          message,
+        )
+          ? message
+          : 'Could not parse this project. Try a smaller folder or reload the workspace.',
     });
   }
 };

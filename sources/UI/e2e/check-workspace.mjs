@@ -39,13 +39,11 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
   const page = await context.newPage();
   await page.goto(new URL('/workspace', base).href);
   await page.getByRole('tab', { name: 'Local Folder' }).click();
-  await page
-    .locator('input[accept*="zip"]')
-    .setInputFiles({
-      name: 'shop.zip',
-      mimeType: 'application/zip',
-      buffer: archive,
-    });
+  await page.locator('input[accept*="zip"]').setInputFiles({
+    name: 'shop.zip',
+    mimeType: 'application/zip',
+    buffer: archive,
+  });
   await page.getByRole('button', { name: /^Extract/ }).click();
   const download = page.waitForEvent('download');
   await page.getByTitle('Download C4 JSON for MCP').click({ timeout: 15000 });
@@ -104,4 +102,59 @@ test('cancelling the public archive request returns the queue to idle', async (t
   send();
   await expect(page.getByText('Scan cancelled')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Extract/ })).toBeEnabled();
+});
+
+test('a large public archive yields a partial map that survives reload', async (t) => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  const sha = 'abcd'.repeat(10);
+  const source = 'export function checkout() { return true }';
+  const headers = { 'Access-Control-Allow-Origin': '*' };
+  const entry = (path, size) => ({ path, size, type: 'blob', mode: '100644' });
+  const tree = [
+    entry('api/package.json', 100),
+    entry('api/main.ts', source.length),
+    entry('api/big.ts', 5 * 1024 * 1024),
+    entry('api/missing.ts', 12),
+  ];
+  await context.route('**/api/github?*', (route) =>
+    route.fulfill({ status: 413 }),
+  );
+  await context.route('https://api.github.com/**', (route) =>
+    route.fulfill({ headers, json: { tree, sha, truncated: false } }),
+  );
+  const reads = [];
+  await context.route('https://raw.githubusercontent.com/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    reads.push(path);
+    return route.fulfill({
+      headers,
+      ...(path.endsWith('/main.ts') ? { body: source } : { status: 404 }),
+    });
+  });
+  const page = await context.newPage();
+  await page.goto(new URL('/workspace', base).href);
+  await page.getByLabel('Repository URL').fill('https://github.com/acme/shop');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('button', { name: /^Extract/ }).click();
+  const row = page.getByTestId('repo-row');
+  const summary = 'Partial scan · 1 of 3 eligible source files';
+  await expect(row).toContainText(summary, { timeout: 15000 });
+  expect(reads.sort()).toEqual([
+    `/acme/shop/${sha}/api/main.ts`,
+    `/acme/shop/${sha}/api/missing.ts`,
+  ]);
+  await page.reload();
+  await expect(row).toContainText(summary);
+  const download = page.waitForEvent('download');
+  await row.getByTitle('Download C4 JSON for MCP').click();
+  const map = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+  expect(map.metadata).toMatchObject({
+    partial: true,
+    files_scanned: 1,
+    files_skipped: 2,
+    coverage: { revision: sha, read_failures: 1, eligible_sources: 3 },
+  });
+  expect(map.components[0].source_file).toBe('api/main.ts');
 });

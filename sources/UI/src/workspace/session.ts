@@ -50,7 +50,7 @@ export function listMaps() {
     containers_count: map.containers.length,
     components_count: map.components.length,
     url: url ?? repo,
-    skipped: map.metadata.files_skipped,
+    summary: map.metadata.scan_summary,
   }));
 }
 export function saveMapFile(id: string) {
@@ -67,7 +67,7 @@ export async function scanInTab(
   url: string,
   archive: Blob | undefined,
   signal: AbortSignal,
-  progress: (value: number) => void,
+  progress: (value: number, message?: string) => void,
 ) {
   const repo = archive ? url.slice(0, -1) : publicRepo(url);
   if (!repo) throw Error('Enter a public GitHub repository URL.');
@@ -76,16 +76,19 @@ export async function scanInTab(
       signal,
       credentials: 'omit',
     });
-    if (!res.ok) {
+    if (res.ok) archive = await res.blob();
+    else if (res.status !== 413 && res.status !== 502 && res.status !== 504) {
       const body = await res.json().catch(() => ({}));
       throw Error(
         body.message || 'GitHub is unavailable. Try a local project folder.',
       );
     }
-    archive = await res.blob();
   }
   signal.throwIfAborted();
-  progress(0.12);
+  progress(
+    0.12,
+    archive ? 'Analyzing source files…' : 'Indexing the GitHub project…',
+  );
   const worker = new Worker(new URL('./scan.worker.ts', import.meta.url), {
     type: 'module',
   });
@@ -102,7 +105,7 @@ export async function scanInTab(
       worker.onmessage = ({ data }) => {
         if (data.error) reject(Error(data.error));
         else if (data.map) resolve(data.map);
-        else progress(0.12 + data.progress * 0.86);
+        else progress(0.12 + data.progress * 0.86, data.message);
       };
       worker.onerror = () =>
         reject(

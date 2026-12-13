@@ -9,8 +9,12 @@ Choose **Use an example repository**, **Add**, then **Extract**. Open the map
 and switch between Portfolio, Context, Container and Component. Select a
 component to ask about its definition or connections.
 
-- **Public GitHub** fetches a public ZIP of up to 4 MB through the workspace's
-  GitHub endpoint. The endpoint accepts a repository name and uses no credentials.
+- **Public GitHub** uses the public archive when it fits the relay's 4 MB
+  limit. For larger projects the browser reads the GitHub file tree and up
+  to 128 source files from the same revision. It distributes those files across
+  project folders and prioritizes entry points. The queue and JSON export
+  report partial scans, including how many eligible source files were analyzed.
+  These requests omit credentials. GitHub rate limits can affect availability.
 - **Local Folder** handles folders and ZIPs up to 40 MB compressed inside a
   browser worker. The browser loads the needed language parsers. Local source
   files and questions stay on the device.
