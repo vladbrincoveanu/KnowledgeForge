@@ -41,3 +41,37 @@ Content-Type: application/json
     }
   }
 }
+
+### Reject non-repository GitHub links before starting the background task
+POST http://host.docker.internal:8000/api/v1/code/extract-from-github
+Content-Type: application/json
+
+{"github_url":"https://github.com/owner/repository/issues"}
+
+> {% client.test("Invalid repository link", () => client.assert(response.status === 400)); %}
+
+### Start an upload and keep its session ID
+POST http://host.docker.internal:8000/api/v1/code/upload/start
+Content-Type: application/json
+
+{"filename":"sample.zip","total_chunks":1,"expected_size_bytes":5,"expected_sha256":"0000000000000000000000000000000000000000000000000000000000000000"}
+
+> {% client.global.set("sessionId", response.body.session_id); %}
+
+### Cancel the unfinished upload
+DELETE http://host.docker.internal:8000/api/v1/code/upload/session/{{sessionId}}
+
+> {% client.test("Cancelled", () => client.assert(response.body.cancelled === true)); %}
+
+### Check that the session and its chunks are gone
+GET http://host.docker.internal:8000/api/v1/code/upload/session/{{sessionId}}/status
+
+> {% client.test("Session gone", () => client.assert(response.status === 404)); %}
+
+### Answer a dependency question directly from the selected graph
+POST http://host.docker.internal:8000/api/v1/code/chat/context
+Content-Type: application/json
+
+{"preferHeuristic":true,"message":"What calls this?","selection":{"kind":"node","node":{"name":"Checkout","incoming":["Cart"]}}}
+
+> {% client.test("Graph response", () => client.assert(response.body.message.includes("Cart"))); %}

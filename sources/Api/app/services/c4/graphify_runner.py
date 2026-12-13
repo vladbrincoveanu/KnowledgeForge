@@ -1,5 +1,6 @@
 """Run Graphify AST extraction as a subprocess and return the parsed graph.json."""
 
+import importlib.util
 import json
 import logging
 import os
@@ -12,28 +13,26 @@ from app.domain.exceptions import ExtractionError
 
 logger = logging.getLogger(__name__)
 
+
 def _locate_graphify_root() -> Path:
     """Return the path to the graphify package root.
 
-    Prefers GRAPHIFY_ROOT env var (set to /graphify inside Docker).
-    Falls back to walking up the directory tree looking for the package,
-    which works in local development without any env var.
+    Honor an explicit development checkout, otherwise use the installed CLI.
     """
     env_val = os.environ.get("GRAPHIFY_ROOT")
-    if env_val:
+    if env_val and (Path(env_val) / "graphify" / "__main__.py").is_file():
         return Path(env_val)
+    spec = importlib.util.find_spec("graphify")
+    if spec and spec.origin:
+        return Path(spec.origin).parent.parent
     # Walk up from this file until we find a sibling graphify/ directory
     for ancestor in Path(__file__).resolve().parents:
         candidate = ancestor / "graphify"
         if (candidate / "graphify" / "__main__.py").exists():
             return candidate
-    raise RuntimeError(
-        "Cannot locate graphify root. "
-        "Set the GRAPHIFY_ROOT environment variable to the graphify package directory."
+    raise ExtractionError(
+        "Graphify is missing. Install the API requirements before scanning."
     )
-
-
-_GRAPHIFY_ROOT = _locate_graphify_root()
 
 
 # Extensions that trigger Graphify's semantic (LLM) extraction pass.
@@ -104,7 +103,7 @@ def run_graphify(repo_path: Path) -> dict:
 
     Only the tree-sitter AST pass is executed (Pass 1 — free, local, no API
     calls).  A .graphifyignore is written to skip docs/images so Graphify
-    never requires an LLM key.  C4 inference is done separately via OpenRouter.
+    never requires an LLM key. Optional model inference runs separately.
 
     Args:
         repo_path: Absolute path to the cloned repository.
@@ -122,9 +121,12 @@ def run_graphify(repo_path: Path) -> dict:
         "GEMINI_API_KEY",
         "DEEPSEEK_API_KEY",
         "KIMI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "LLM_API_KEY",
+        "GITHUB_TOKEN",
     }
     env = {k: v for k, v in os.environ.items() if k not in _LLM_KEYS_TO_STRIP}
-    env["PYTHONPATH"] = str(_GRAPHIFY_ROOT)
+    env["PYTHONPATH"] = str(_locate_graphify_root())
 
     # Write .graphifyignore so Graphify skips doc/image files and stays code-only.
     # If the repo is read-only (e.g. a :ro Docker mount), build a writable shadow
@@ -132,7 +134,7 @@ def run_graphify(repo_path: Path) -> dict:
     # per top-level entry in the original repo.  Graphify finds the ignore file
     # and follows the symlinks for AST extraction — no data is copied.
     graphifyignore = repo_path / ".graphifyignore"
-    _ignore_existed = graphifyignore.exists()
+    _ignore_existed = graphifyignore.exists() or graphifyignore.is_symlink()
     _tmp_ignore_dir: tempfile.TemporaryDirectory | None = None
     scan_path = repo_path
 
@@ -169,7 +171,7 @@ def run_graphify(repo_path: Path) -> dict:
                 text=True,
                 timeout=1800,
                 env=env,
-                cwd=str(_GRAPHIFY_ROOT),
+                cwd=tmp_dir,
             )
 
             if result.returncode != 0:
@@ -178,8 +180,7 @@ def run_graphify(repo_path: Path) -> dict:
             graph_file = Path(tmp_dir) / "graphify-out" / "graph.json"
             if not graph_file.exists():
                 raise ExtractionError(
-                    f"Graphify produced no graph.json for {repo_path}. "
-                    f"stderr tail: {result.stderr[-2000:]}"
+                    "Could not build a graph from the supplied source files."
                 )
 
             logger.info("graphify graph.json: %s bytes", graph_file.stat().st_size)
