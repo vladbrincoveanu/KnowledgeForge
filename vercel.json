@@ -1,4 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':!sources/Api' ':!sources/UI' ':!scripts' ':!.github/workflows' ':!.gitlab*' ':!README.md' ':!.env.example' ':!docker-compose.yml' ':!vercel.json' && git diff --quiet --diff-filter=M HEAD^ HEAD -- vercel.json"
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':!sources/Api' ':!sources/UI' ':!scripts' ':!.github' ':!.gitlab*' ':!.gitmodules' ':!README.md' ':!.env.example' ':!docker-compose.yml' ':!vercel.json' && git diff --quiet --diff-filter=M HEAD^ HEAD -- vercel.json"
 }
