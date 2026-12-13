@@ -12,7 +12,8 @@ concurrency:
 
 jobs:
   architecture:
-    runs-on: ubuntu-latest
+    # Keep the runner on a distribution supported by Playwright 1.59.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
