@@ -185,3 +185,23 @@ export function projectView(
   return { items, links, incoming, outgoing, byId };
 }
 export type View = ReturnType<typeof projectView>;
+
+// Diagram edges stay scoped to the current module. File questions also
+// include the cross-module imports recorded by the merge reviewer.
+export function selectionLinks(view: View, item: Item, map: BrowserMap) {
+  const incoming = new Set(view.incoming.get(item.id)?.map((e) => e.from));
+  const outgoing = new Set(view.outgoing.get(item.id)?.map((e) => e.to));
+  if (
+    item.kind === 'code' &&
+    item.type === 'Source file' &&
+    map.cross_imports?.length
+  ) {
+    const paths = map.components.flatMap((c) => c.files ?? []);
+    const id = paths.indexOf(item.id);
+    for (const [from, to] of map.cross_imports) {
+      if (from === id) outgoing.add(paths[to]);
+      if (to === id) incoming.add(paths[from]);
+    }
+  }
+  return { incoming: [...incoming], outgoing: [...outgoing] };
+}

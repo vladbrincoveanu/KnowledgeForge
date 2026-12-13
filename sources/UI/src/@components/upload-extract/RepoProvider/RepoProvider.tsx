@@ -189,7 +189,7 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
           : "Fetching public archive…",
       });
       try {
-        const { id, map } = await scanInTab(
+        const { id, map, saved } = await scanInTab(
           url,
           repo.archive,
           controller.signal,
@@ -202,7 +202,7 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
           progress: 1,
           containersCount: map.containers.length,
           componentsCount: map.components.length,
-          message: map.metadata.scan_summary,
+          message: saved ? map.metadata.scan_summary : map.metadata.scan_summary + " · Storage full or unavailable. Download before reloading.",
         });
         return id;
       } catch (err) {
@@ -327,7 +327,7 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
     .map((r) => r.taskId)
     .join(",");
   useEffect(() => {
-    if (!activeIds) return;
+    if (hosted || !activeIds) return;
     let cancelled = false;
     const timer = window.setInterval(async () => {
       await Promise.all(

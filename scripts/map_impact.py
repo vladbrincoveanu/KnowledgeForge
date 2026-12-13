@@ -126,8 +126,10 @@ def change_impact(
     relevant = []
     for unit in [*snapshot.get("containers", []), *snapshot.get("source_groups", [])]:
         ev = evidence(unit.get("evidence") or {})
-        source = ev.get("source_file")
-        if source and source in paths:
+        deployment = evidence(unit.get("deployment") or {})
+        for source in sorted(
+            paths.intersection({ev.get("source_file"), deployment.get("source_file")})
+        ):
             unmatched.discard(source)
             owners.add(unit["name"])
             units.append(
@@ -142,6 +144,7 @@ def change_impact(
                 {
                     **fields(unit, "name", "role", "technology", "container_type"),
                     "evidence": ev,
+                    "deployment": deployment,
                 }
             )
     warnings = []

@@ -43,6 +43,7 @@ export interface SymbolInfo {
   kind: string;
 }
 export interface Unit {
+  deployment?: Evidence;
   role?: string;
   evidence?: Evidence;
   name: string;

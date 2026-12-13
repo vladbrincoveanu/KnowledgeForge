@@ -154,6 +154,7 @@ export function describeSystem(
     else if (evidence) unit.role = evidence.name;
     if (evidence) {
       if (unit.container_type === 'source') unit.container_type = 'inferred';
+      if (unit.evidence) unit.deployment = unit.evidence;
       unit.evidence = evidence;
       unit.description = web.includes(unit)
         ? 'Serves web requests.'

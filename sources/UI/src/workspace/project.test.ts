@@ -1,7 +1,7 @@
 import { it, expect, describe } from 'vitest';
 import { projectMap, type Source } from './project';
 import { factsFor } from './evidence';
-import { projectView } from './view';
+import { projectView, selectionLinks } from './view';
 import { includePath, isTest } from './sourceFiles';
 import { graphAnswer } from './questions';
 
@@ -72,6 +72,15 @@ describe('repository-wide map', () => {
       ['src/app/last.ts', 'src/db/index.ts', 1],
       ['src/app/last.ts', 'src/db/index.ts', 2],
     ]);
+    const fileView = projectView('Code', m, [], 'checkout', 'app');
+    const changed = fileView.byId.get('src/app/f1.ts')!;
+    const node = {
+      name: changed.name,
+      ...selectionLinks(fileView, changed, m),
+    };
+    expect(graphAnswer('What calls this?', { node })).toContain(
+      'src/db/index.ts',
+    );
     const view = projectView('Component', m, [], 'checkout');
     expect(view.items).toHaveLength(2);
     expect(view.links).toHaveLength(2);
@@ -129,7 +138,8 @@ describe('repository-wide map', () => {
             name: 'web',
             description: 'Client',
             technology: 'TS',
-            container_type: 'inferred',
+            container_type: 'service',
+            evidence: { source_file: 'compose.yml', line: 1 },
           },
         ],
       ]),
@@ -162,6 +172,9 @@ describe('repository-wide map', () => {
       projectView(level, m, [], owner)
         .items.map((n) => n.name)
         .sort();
+    expect(
+      m.containers.find((u) => u.name === 'web')?.deployment?.source_file,
+    ).toBe('compose.yml');
     expect(visible('Context')).toEqual(['Developer', 'checkout']);
     expect(visible('Container')).toEqual(['PostgreSQL', 'checkout', 'web']);
     expect(m.containers.find((u) => u.name === 'checkout')?.role).toBe(
@@ -173,6 +186,114 @@ describe('repository-wide map', () => {
     ]);
     expect(visible('Component', 'web')).toEqual(['web/ui']);
     expect(visible('Component', 'checkout')).toEqual(['admin', 'server']);
+  });
+  it('resolves absolute imports in Python applications and standalone scripts', () => {
+    const files = [
+      source('src/api/app/routes/foo.py', 'app.domain'),
+      source('src/api/app/domain.py'),
+      source('scripts/map_mcp.py', 'map_impact'),
+      source('scripts/map_impact.py'),
+    ];
+    const m = projectMap(
+      'example/tool',
+      files,
+      new Map([
+        [
+          'src/api',
+          {
+            name: 'api',
+            technology: 'Python',
+            description: 'API',
+            container_type: 'service',
+          },
+        ],
+      ]),
+      new Map(),
+      [],
+      new Map(),
+      4,
+      0,
+      {
+        eligible_sources: 4,
+        archive_files: 4,
+        test_files: 0,
+        skipped_manifests: 0,
+        syntax_warnings: 0,
+      },
+    );
+    const paths = m.components.flatMap((c) => c.files!);
+    expect(
+      m.cross_imports.map(([from, to]) => [paths[from], paths[to]]),
+    ).toEqual([
+      ['src/api/app/routes/foo.py', 'src/api/app/domain.py'],
+      ['scripts/map_mcp.py', 'scripts/map_impact.py'],
+    ]);
+  });
+  it('keeps unmatched frontend assets out of the web server', () => {
+    const files = [
+      source('src/app/server.py'),
+      source('static/admin/index.ts'),
+    ];
+    const m = projectMap(
+      'example/tool',
+      files,
+      new Map(),
+      new Map(),
+      [],
+      new Map(),
+      2,
+      0,
+      {
+        eligible_sources: 2,
+        archive_files: 2,
+        test_files: 0,
+        skipped_manifests: 0,
+        syntax_warnings: 0,
+      },
+      factsFor('src/app/server.py', "ROOT_URLCONF = 'routes'"),
+    );
+    expect(m.containers.map((u) => u.name)).toEqual(['tool']);
+    expect(
+      m.components.find((c) => c.source_file === 'static/admin/index.ts')
+        ?.container,
+    ).not.toBe('tool');
+    expect(m.source_groups).toHaveLength(1);
+  });
+  it('distinguishes a browser entry point from shared render helpers', () => {
+    const files = [
+      source('src/app/server.py'),
+      source('static/admin/init.ts'),
+      source('static/lib/render.ts'),
+    ];
+    const m = projectMap(
+      'example/tool',
+      files,
+      new Map(),
+      new Map(),
+      [],
+      new Map([
+        ['admin', 'static/admin'],
+        ['lib', 'static/lib'],
+      ]),
+      3,
+      0,
+      {
+        eligible_sources: 3,
+        archive_files: 5,
+        test_files: 0,
+        skipped_manifests: 0,
+        syntax_warnings: 0,
+      },
+      [
+        ...factsFor('src/app/server.py', "ROOT_URLCONF = 'routes'"),
+        ...factsFor('static/admin/init.ts', 'createRoot(app)'),
+        ...factsFor('static/lib/render.ts', 'createRoot(el)'),
+      ],
+    );
+    expect(m.containers.map((u) => u.name)).toEqual(['tool', 'static/admin']);
+    expect(m.source_groups.map((u) => u.name)).toEqual([
+      'Unassigned frontend sources',
+    ]);
   });
   it('resolves workspace aliases and ignores unknown dependencies', () => {
     const m = scan(

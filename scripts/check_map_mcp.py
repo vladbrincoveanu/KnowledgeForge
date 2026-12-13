@@ -45,6 +45,10 @@ class TestMapTools(unittest.IsolatedAsyncioTestCase):
                 ],
             },
         }
+        snapshot["containers"][0].update(
+            evidence={"source_file": "app/main.py", "line": 3},
+            deployment={"source_file": "compose.yaml", "line": 1},
+        )
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "orders.json"
             path.write_text(json.dumps(snapshot))
@@ -113,6 +117,14 @@ class TestMapTools(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(exact.structuredContent["revision_status"], "match")
                 self.assertEqual(
                     exact.structuredContent["affected"][0]["dependencies"], ["send()"]
+                )
+                deployment = await client.call_tool(
+                    "review_diff", {"changed_paths": ["compose.yaml"]}
+                )
+                self.assertEqual(deployment.structuredContent["unmapped"], [])
+                self.assertEqual(
+                    deployment.structuredContent["changed_containers"][0]["container"],
+                    "API",
                 )
                 args = {"view": "Container", "source": "API", "target": "Mail"}
                 trace = await client.call_tool("trace_path", args)

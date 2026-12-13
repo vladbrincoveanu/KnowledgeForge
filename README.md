@@ -50,7 +50,13 @@ from `sources/UI` with Chrome installed.
 
 ## Run the workspace locally
 
-Install `uv`, Node.js with npm, and `curl`. From the repository root, run
+For the same browser scanner, C4 views, Back button and MCP export as the
+hosted workspace, run `cd sources/UI && npm ci && npm run dev -- --mode workspace`.
+Open [Workspace](http://localhost:3000/workspace) and use **Local Folder**.
+The public GitHub archive relay requires the Vercel function.
+
+For the FastAPI scanner and its database-backed viewer, install `uv`, Node.js
+with npm, and `curl`. From the repository root, run
 
 ```sh
 ./scripts/run-local.sh

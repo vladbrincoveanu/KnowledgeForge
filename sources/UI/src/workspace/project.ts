@@ -80,7 +80,11 @@ function join(base: string, suffix: string) {
   return parts.join('/');
 }
 
-function resolver(sources: Source[], aliases: Map<string, string>) {
+function resolver(
+  sources: Source[],
+  aliases: Map<string, string>,
+  roots: Map<string, Unit>,
+) {
   const paths = new Map<string, Source | null>();
   const register = (key: string, file: Source) => {
     if (!paths.has(key)) paths.set(key, file);
@@ -103,6 +107,15 @@ function resolver(sources: Source[], aliases: Map<string, string>) {
       const key = join(directory(s.path), rel);
       if (key) targets.push(key);
     } else if (py) {
+      // Python may be launched from a service root inside a monorepo,
+      // or as a script whose directory is itself on the module search path.
+      let root = directory(s.path);
+      if (!paths.has(root + '/__init__.py')) targets.push(join(root, leaf)!);
+      while (root && !roots.has(root) && paths.has(root + '/__init__.py'))
+        root = directory(root);
+      if (root) targets.push(join(root, leaf)!);
+      while (root && !roots.has(root)) root = directory(root);
+      if (root) targets.push(join(root, leaf)!, join(root, 'src/' + leaf)!);
       targets.push(leaf, 'src/' + leaf);
     } else {
       const pkg = id
@@ -179,11 +192,44 @@ export function projectMap(
   const name = baseName(repo);
   const groups = new Map<string, Source[]>();
   const parent = new Map<string, string>();
+  // A Python server at the repo root does not imply ownership of all
+  // frontend sources. Keep unmatched assets browsable outside that runtime.
+  const hasServer = facts.some((f) => f.kind === 'web');
+  // A package with its own UI bootstrap can run independently. A
+  // rendering helper in a shared library does not establish a boundary.
+  const packages = new Set(aliases.values());
+  if (hasServer)
+    for (const fact of facts) {
+      if (
+        fact.kind !== 'browser' ||
+        !/(^|\/)(init|main|bootstrap|index)\.[jt]sx?$/.test(fact.source_file)
+      )
+        continue;
+      let dir = directory(fact.source_file);
+      while (dir && !roots.has(dir) && !packages.has(dir)) dir = directory(dir);
+      if (!dir || roots.has(dir)) continue;
+      roots.set(dir, {
+        name: dir,
+        technology: 'JavaScript',
+        description: 'UI entry point',
+        role: 'Browser application',
+        container_type: 'inferred',
+        evidence: { source_file: dir + '/package.json', line: 1 },
+      });
+    }
+  const unassigned = 'Unassigned frontend sources';
   for (const file of sources) {
     let dir = directory(file.path);
     while (dir && !roots.has(dir)) dir = directory(dir);
-    const unit = roots.get(dir);
-    const owner = unit?.name ?? name;
+    const root = roots.get(dir);
+    const unmatched =
+      hasServer &&
+      !dir &&
+      root?.container_type !== 'service' &&
+      /^(static|assets|frontend|web|client)\//i.test(file.path) &&
+      ['javascript', 'typescript', 'tsx'].includes(file.language);
+    const unit = unmatched ? undefined : root;
+    const owner = unmatched ? unassigned : (unit?.name ?? name);
     if (!declared.has(owner))
       declared.set(
         owner,
@@ -299,7 +345,7 @@ export function projectMap(
       .flatMap((c) => c.files ?? [])
       .map((file, index) => [file, index]),
   );
-  const resolve = resolver(sources, aliases);
+  const resolve = resolver(sources, aliases, roots);
   const clientsByOwner = new Map<string, Link>(),
     containers = new Map<string, Link>(),
     components = new Map<string, Link>();
@@ -363,7 +409,13 @@ export function projectMap(
   map.client_references = [...clientsByOwner.values()];
   // An import across build targets is not proof of network traffic.
   map.source_dependencies = [...containers.values()];
-  describeSystem(map, facts, parent);
+  describeSystem(
+    map,
+    facts.filter(
+      (f) => f.kind !== 'browser' || parent.get(f.source_file) !== unassigned,
+    ),
+    parent,
+  );
   map.relationships.components.push(...components.values());
   map.system_context.languages = [...languages]
     .sort((a, b) => b[1] - a[1])

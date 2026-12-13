@@ -184,3 +184,77 @@ test('a project with over 500 files keeps its last import and readable C4 scope'
   await expect(page.getByTestId('map-summary')).toContainText('2 modules');
   await expect(page.getByTestId('data-row')).toHaveCount(2);
 });
+
+test('browser rescans skip API polling and storage quota preserves earlier maps', async (t) => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  if (local) await serveBuild(page);
+  const statusRequests = [];
+  await page.route('**/api/v1/**', (r) => {
+    statusRequests.push(r.request().url());
+    return r.abort();
+  });
+  await page.addInitScript(() => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'kf.maps.1' && JSON.parse(value).length > 1)
+        throw new DOMException('Full', 'QuotaExceededError');
+      save.call(this, key, value);
+    };
+  });
+  await page.clock.install();
+  await page.route('**/api/github?*', (r) =>
+    r.fulfill({ body: archive, contentType: 'application/zip' }),
+  );
+  await page.goto(new URL('/workspace', base).href);
+  const add = async (name) => {
+    await page
+      .getByLabel('Repository URL')
+      .fill('https://github.com/acme/' + name);
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await page.getByRole('button', { name: /^Extract/ }).click();
+    await expect(
+      page.getByTestId('repo-row').filter({ hasText: 'acme/' + name }),
+    ).toContainText('Done', { timeout: 10000 });
+  };
+  await add('first');
+  let release;
+  const pause = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    '**/api/github?*',
+    async (r) => {
+      await pause;
+      await r.fallback();
+    },
+    { times: 1 },
+  );
+  await page.getByRole('button', { name: 'Rescan', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Cancel scan' })).toBeVisible();
+  await page.clock.fastForward(3500);
+  release();
+  await expect(page.getByTestId('repo-row')).toContainText('Done');
+  await add('second');
+  const notice = await page
+    .getByTestId('repo-row')
+    .filter({ hasText: 'acme/second' })
+    .innerText();
+  await page.reload();
+  await expect(page.getByTestId('repo-row')).toContainText('acme/first');
+  expect(statusRequests).toEqual([]);
+  expect(notice).toContain('Download before reloading');
+});
+
+test('malformed tab history does not prevent a new scan', async (t) => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  if (local) await serveBuild(page);
+  await page.addInitScript(() =>
+    sessionStorage.setItem('kf.maps.1', '[null,{"map":{}}]'),
+  );
+  await page.goto(new URL('/workspace', base).href);
+  await expect(page.getByText('No repositories queued')).toBeVisible();
+});

@@ -8,9 +8,42 @@ interface Scan {
   map: BrowserMap;
 }
 const storageKey = 'kf.maps.1';
+function validScan(value: unknown): value is Scan {
+  const entry = value as Partial<Scan> | null;
+  const map = entry?.map;
+  const system = map?.system_context;
+  const links = map?.relationships;
+  return (
+    typeof entry?.id === 'string' &&
+    typeof entry.repo === 'string' &&
+    typeof system?.name === 'string' &&
+    typeof map?.metadata?.scan_summary === 'string' &&
+    [
+      map?.containers,
+      map?.components,
+      system.languages,
+      system.external_dependencies,
+      system.actors ?? [],
+    ].every(
+      (list) =>
+        Array.isArray(list) &&
+        list.every((item) => item && typeof item === 'object'),
+    ) &&
+    [links?.context, links?.containers, links?.components].every(
+      (list) =>
+        Array.isArray(list) &&
+        list.every(
+          (l) => typeof l?.from === 'string' && typeof l?.to === 'string',
+        ),
+    )
+  );
+}
 const readSession = (): Scan[] => {
   try {
-    return JSON.parse(sessionStorage.getItem(storageKey) || '[]');
+    const saved: unknown = JSON.parse(
+      sessionStorage.getItem(storageKey) || '[]',
+    );
+    return Array.isArray(saved) ? saved.filter(validScan) : [];
   } catch {
     return [];
   }
@@ -21,13 +54,12 @@ const current = () => (scans ??= readSession());
 function save(next: Scan[]) {
   scans = next;
   try {
-    sessionStorage.setItem(storageKey, JSON.stringify(next));
+    if (next.length) sessionStorage.setItem(storageKey, JSON.stringify(next));
+    else sessionStorage.removeItem(storageKey);
+    return true;
   } catch {
-    try {
-      sessionStorage.removeItem(storageKey);
-    } catch {
-      /* Memory-only tab. */
-    }
+    // A failed write must leave previously saved maps available on reload.
+    return false;
   }
 }
 
@@ -139,11 +171,11 @@ export async function scanInTab(
     });
     signal.throwIfAborted();
     const id = crypto.randomUUID();
-    save([
+    const saved = save([
       { id, repo, url, map, at: new Date().toISOString() },
       ...current().filter((scan) => scan.repo !== repo),
     ]);
-    return { map, id };
+    return { map, id, saved };
   } finally {
     clearTimeout(timer);
     worker.terminate();

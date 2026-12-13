@@ -34,6 +34,7 @@ import { answerInTab } from './questions';
 import type { BrowserMap, Link } from './map';
 import {
   projectView,
+  selectionLinks,
   levels,
   number,
   plural,
@@ -271,8 +272,7 @@ function Chat({
       name: item.name,
       file: item.file && item.file + (item.line ? ' L' + item.line : ''),
       description: item.description,
-      incoming: view.incoming.get(item.id)?.map((e) => e.from),
-      outgoing: view.outgoing.get(item.id)?.map((e) => e.to),
+      ...selectionLinks(view, item, map),
     };
     try {
       const answer = await answerInTab(
