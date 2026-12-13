@@ -15,6 +15,14 @@ interface Summary {
   components?: { name: string; container: string; description: string }[];
 }
 
+function connectedNames(names: string[]) {
+  const unique = [...new Set(names)];
+  return (
+    unique.slice(0, 6).join(', ') +
+    (unique.length > 6 ? ' and ' + (unique.length - 6) + ' more' : '')
+  );
+}
+
 export function graphAnswer(
   message: string,
   selection: Selection = {},
@@ -38,12 +46,12 @@ export function graphAnswer(
     )
   ) {
     return node.incoming?.length
-      ? name + ' is used by ' + node.incoming.join(', ') + '.'
+      ? name + ' is used by ' + connectedNames(node.incoming) + '.'
       : 'This map records no incoming connections to ' + name + '.';
   }
   if (node && /depend|calls?\b|uses?\b|outgoing|downstream/.test(q)) {
     return node.outgoing?.length
-      ? name + ' depends on ' + node.outgoing.join(', ') + '.'
+      ? name + ' depends on ' + connectedNames(node.outgoing) + '.'
       : 'This map records no outgoing connections from ' + name + '.';
   }
   if (
@@ -54,21 +62,19 @@ export function graphAnswer(
     return (
       (children.length ? name : 'The map') +
       ' includes ' +
-      items
-        .slice(0, 12)
-        .map((c) => c.name)
-        .join(', ') +
+      connectedNames(items.map((c) => c.name)) +
       '.'
     );
   }
   if (/file|where|path|defined|source|line/.test(q)) {
+    if (node?.file)
+      return name + ' · Source example from this map · ' + node.file;
     const target =
       components.find((c) => c.name === name) ??
       components
         .filter((c) => q.includes(c.name.toLowerCase()))
         .sort((a, b) => b.name.length - a.name.length)[0];
     if (target) return target.name + ' · ' + target.description;
-    if (node?.file) return name + ' is defined in ' + node.file + '.';
   }
   if (
     /what|explain|describe|overview|role|does|where|how|purpose|summary/.test(q)
@@ -79,7 +85,7 @@ export function graphAnswer(
       ' · ' +
       (text || 'No description was extracted.') +
       (node?.outgoing?.length
-        ? ' It references ' + node.outgoing.join(', ') + '.'
+        ? ' It references ' + connectedNames(node.outgoing) + '.'
         : '')
     );
   }
@@ -116,7 +122,7 @@ export async function answerInTab(
   ).LanguageModel;
   if (
     !model ||
-    /source|file|where|defined|path|caller|depends? on|calls?\b|upstream|downstream/i.test(
+    /source|file|where|defined|path|caller|depend|calls?\b|upstream|downstream|used by|component|inside|contains?/i.test(
       message,
     )
   )

@@ -1,3 +1,4 @@
+import Architecture from './workspace/Architecture';
 import { hosted } from './workspace/map';
 import { listMaps } from './workspace/session';
 import React, { useEffect, useState } from 'react';
@@ -180,6 +181,8 @@ export default function WorkspaceApp() {
                       </Link>
                     </div>
                   </div>
+                ) : hosted ? (
+                  <Architecture />
                 ) : (
                   <CodeArchitectureViewer />
                 )

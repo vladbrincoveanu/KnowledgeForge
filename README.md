@@ -9,19 +9,24 @@ Choose **Use an example repository**, **Add**, then **Extract**. Open the map
 and switch between Portfolio, Context, Container and Component. Select a
 component to ask about its definition or connections.
 
-- **Public GitHub** uses the public archive when it fits the relay's 4 MB
-  limit. For larger projects the browser reads the GitHub file tree and up
-  to 128 source files from the same revision. It distributes those files across
-  project folders and prioritizes entry points. The queue and JSON export
-  report partial scans, including how many eligible source files were analyzed.
-  These requests omit credentials. GitHub rate limits can affect availability.
-- **Local Folder** handles folders and ZIPs up to 40 MB compressed inside a
-  browser worker. The browser loads the needed language parsers. Local source
-  files and questions stay on the device.
-- **Scope** is a structural overview. The browser scans up to 500 source files
-  and 16 MB of matching files, skips individual files over 512 KB and displays
-  up to 12 representative symbols per unit. It matches unambiguous calls by
-  name and reads Compose dependencies. A missing edge is inconclusive.
+- **Public GitHub** streams the full public ZIP through the existing GitHub
+  endpoint. No GitHub credentials are required. The browser reads the snapshot
+  revision from the ZIP and can link evidence back to that commit.
+- **Local Folder** keeps private source on the device. Both paths use the same
+  browser worker. Limits are 150 MiB per archive, 100,000 ZIP entries, 4 MiB
+  per source file and 256 MiB of included content. The coverage control shows
+  skipped files, syntax warnings and test counts. Build output, vendored code,
+  minified bundles, secrets named .env and unsupported extensions are excluded.
+- **Scope** covers all eligible files within those limits. The scanner parses
+  test and fixture files separately from application code. It groups larger
+  projects by source directory. Small projects expose symbols with unambiguous
+  same-file calls. Static Python and JS/TS imports, a set of recognized client
+  libraries and Compose declarations provide connection evidence. Inferred
+  boundaries and client imports cannot confirm deployment or traffic.
+- **Navigation** starts with a repository and its external dependencies.
+  Component view is scoped to one container. The diagram pages through the
+  selected node's neighbors. Data lists the entire current scope and uses the
+  same counts. Choose Rescan to replace a map made with the old sampler.
 - **Chat** uses the graph for direct questions. For other questions it can use
   an already available on-device browser model. Model answers are labeled.
 - **History** lives in the tab's session storage. Clear All removes the saved

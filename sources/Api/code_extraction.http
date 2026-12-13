@@ -1,3 +1,7 @@
+### Hosted workspace public archive stream (no credentials)
+GET https://knowledge-forge-workspace.vercel.app/api/github?repo=pallets%2Fitsdangerous
+Accept: application/zip
+
 ### Architecture chat with the current viewer context
 POST http://host.docker.internal:8000/api/v1/code/chat/context
 Content-Type: application/json

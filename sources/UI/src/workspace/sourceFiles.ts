@@ -34,25 +34,23 @@ export const isCode = (path: string) =>
   types[path.split('.').pop()!.toLowerCase()];
 
 export const MB = 1024 * 1024;
-export const fileLimit = 512 * 1024;
-export const scanLimit = 16 * MB;
-
+export const archiveLimit = 150 * MB;
+export const fileLimit = 4 * MB;
+export const scanLimit = 256 * MB;
+export const isTest = (path: string) =>
+  /(^|\/)(tests?|__tests__|fixtures|__fixtures__|__mocks__|testutils|specs?)(\/|$)|(^|\/)test_|[._](test|spec)\./i.test(
+    path,
+  );
 export function includePath(path: string) {
   const base = path.split('/').pop()!;
-  if (
-    !base ||
-    /(^|\/)(\.git|\.venv|\.cache|node_modules|__pycache__|vendor|build|dist|target|tests?|__tests__|fixtures|coverage|\.next|venv)\//i.test(
+  return (
+    !!base &&
+    !/(^|\/)(\.git|\.venv|\.cache|node_modules|__pycache__|vendor|build|dist|target|coverage|\.next|venv)\//i.test(
       path,
-    )
-  )
-    return false;
-  if (/(^\.env|^test_|\.d\.ts$|\.min\.|[._](test|spec)\.)/i.test(base))
-    return false;
-  if (
-    !manifests.has(base) &&
-    !compose.test(base) &&
-    !Object.hasOwn(types, base.split('.').pop()!.toLowerCase())
-  )
-    return false;
-  return true;
+    ) &&
+    !/(^\.env|\.min\.)/i.test(base) &&
+    (manifests.has(base) ||
+      compose.test(base) ||
+      Object.hasOwn(types, base.split('.').pop()!.toLowerCase()))
+  );
 }

@@ -1,4 +1,34 @@
-import type { TreeCoverage } from './githubTree';
+export interface Coverage {
+  revision?: string;
+  eligible_sources: number;
+  test_files: number;
+  archive_files: number;
+  skipped_manifests: number;
+  syntax_warnings: number;
+}
+export interface Evidence {
+  source_file: string;
+  line: number;
+  target_file?: string;
+  references?: number;
+}
+export interface External {
+  name: string;
+  description: string;
+  source_file: string;
+  line: number;
+}
+export interface Module {
+  name: string;
+  container: string;
+  type: string;
+  component_type: string;
+  language: string;
+  source_file: string;
+  description: string;
+  files?: string[];
+  line?: number;
+}
 // Serializable subset shared with the C4 viewer and the stdio MCP reader.
 export interface SymbolInfo {
   name: string;
@@ -14,7 +44,13 @@ export interface Unit {
   description: string;
   container_type: string;
 }
-type Link = { from: string; to: string; label: string; description: string };
+export type Link = {
+  from: string;
+  to: string;
+  label: string;
+  description: string;
+  evidence?: Evidence;
+};
 export const hosted = import.meta.env.MODE === 'workspace';
 
 export function publicRepo(url: string) {
@@ -36,17 +72,17 @@ export function buildMap(
   declared: Map<string, Unit>,
   scanned: number,
   skipped: number,
-  coverage?: TreeCoverage,
+  coverage?: Coverage,
 ) {
   const name = repo.split('/').pop()!;
   const fallback: Unit = {
     name,
     technology: symbols[0]?.language || 'Source',
     description: 'Source files at the project root.',
-    container_type: 'service',
+    container_type: 'inferred',
   };
   const owner = (path: string) => {
-    let dir = path.split('/').slice(0, -1);
+    const dir = path.split('/').slice(0, -1);
     while (dir.length) {
       const match = units.get(dir.join('/'));
       if (match) return match.name;
@@ -73,7 +109,13 @@ export function buildMap(
   for (const item of symbols) {
     for (const call of new Set(item.calls)) {
       const possible = byName.get(call);
-      if (!possible || possible.length !== 1 || possible[0] === item) continue;
+      if (
+        !possible ||
+        possible.length !== 1 ||
+        possible[0] === item ||
+        possible[0].source !== item.source
+      )
+        continue;
       const to = possible[0];
       if (!calls.has(item)) calls.set(item, new Set());
       calls.get(item)!.add(to);
@@ -81,12 +123,12 @@ export function buildMap(
     }
   }
   const chosen = new Map<SymbolInfo, string>();
-  const components = [];
+  const components: Module[] = [];
   for (const [container, members] of grouped) {
     const ranked = members.sort(
       (a, b) => (scores.get(b) || 0) - (scores.get(a) || 0),
     );
-    for (const sym of ranked.slice(0, 12)) {
+    for (const sym of ranked) {
       const title =
         byName.get(sym.name)!.length > 1
           ? sym.name + ' · ' + sym.source + ' L' + sym.line
@@ -99,6 +141,7 @@ export function buildMap(
         component_type: sym.kind,
         language: sym.language,
         source_file: sym.source,
+        line: sym.line,
         description: 'Defined in ' + sym.source + ' L' + sym.line,
       });
     }
@@ -113,46 +156,36 @@ export function buildMap(
           from,
           to,
           label: 'calls',
+          evidence: { source_file: item.source, line: item.line },
           description: from + ' calls ' + to + ' in ' + item.source + '.',
         });
     }
   for (const unit of units.values())
     if (!declared.has(unit.name)) declared.set(unit.name, unit);
   const containers = [...declared.values()];
-  if (containers.length > 80)
-    throw new Error(
-      'More than 80 containers detected. Scan a smaller project folder.',
-    );
-  const partial = !!(
-    skipped ||
-    coverage?.tree_truncated ||
-    coverage?.read_failures ||
-    coverage?.omitted_manifests
-  );
-  const scope = coverage
-    ? (partial ? 'Partial scan · ' : '') +
-      scanned.toLocaleString('en-US') +
-      ' of ' +
-      coverage.eligible_sources.toLocaleString('en-US') +
-      ' eligible source files' +
-      (coverage.tree_truncated ? ' in a truncated GitHub listing' : '')
-    : scanned +
-      ' source files scanned' +
-      (skipped ? ' · ' + skipped + ' skipped due to size or scan limits' : '');
+  const partial = !!(skipped || coverage?.skipped_manifests);
+  const scope =
+    (partial ? 'Partial scan · ' : '') +
+    scanned.toLocaleString('en-US') +
+    ' of ' +
+    (coverage?.eligible_sources ?? scanned + skipped).toLocaleString('en-US') +
+    ' source files';
   const purpose =
     scope +
     '. ' +
     containers.length +
-    ' deployable units and ' +
+    ' container' +
+    (containers.length === 1 ? '' : 's') +
+    ' and ' +
     components.length +
-    ' representative components.';
+    ' components.';
   return {
     c4_model_version: '1.0',
     system_context: {
       name,
       purpose,
       actors: [],
-      external_dependencies: [],
+      external_dependencies: [] as External[],
       languages: [...new Set(symbols.map((s) => s.language))].map(
         (language) => ({ language }),
       ),
@@ -160,7 +193,7 @@ export function buildMap(
     containers,
     components,
     relationships: {
-      context: [],
+      context: [] as Link[],
       containers: links.filter(
         (l) => declared.has(l.from) && declared.has(l.to),
       ),

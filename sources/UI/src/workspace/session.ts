@@ -50,7 +50,9 @@ export function listMaps() {
     containers_count: map.containers.length,
     components_count: map.components.length,
     url: url ?? repo,
-    summary: map.metadata.scan_summary,
+    summary: map.metadata.coverage?.archive_files
+      ? map.metadata.scan_summary
+      : 'Previous scan · Rescan for updated coverage',
   }));
 }
 export function saveMapFile(id: string) {
@@ -76,19 +78,38 @@ export async function scanInTab(
       signal,
       credentials: 'omit',
     });
-    if (res.ok) archive = await res.blob();
-    else if (res.status !== 413 && res.status !== 502 && res.status !== 504) {
+    if (!res.ok || !res.body) {
       const body = await res.json().catch(() => ({}));
       throw Error(
         body.message || 'GitHub is unavailable. Try a local project folder.',
       );
     }
+    const chunks: BlobPart[] = [];
+    let bytes = 0;
+    const reader = res.body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        const old = bytes;
+        bytes += value.length;
+        if (old >> 20 !== bytes >> 20)
+          progress(
+            0.04 + Math.min(bytes / (150 * 1024 ** 2), 1) * 0.12,
+            'Downloading archive · ' + (bytes >> 20) + ' MB',
+          );
+      }
+    } catch {
+      signal.throwIfAborted();
+      throw Error(
+        'Download interrupted or archive exceeds 150 MB. Retry or choose a local folder.',
+      );
+    }
+    archive = new Blob(chunks);
   }
   signal.throwIfAborted();
-  progress(
-    0.12,
-    archive ? 'Analyzing source files…' : 'Indexing the GitHub project…',
-  );
+  progress(0.16, 'Indexing the archive…');
   const worker = new Worker(new URL('./scan.worker.ts', import.meta.url), {
     type: 'module',
   });
@@ -100,12 +121,12 @@ export async function scanInTab(
       });
       timer = window.setTimeout(
         () => reject(Error('Scan took too long. Select a smaller folder.')),
-        90000,
+        300000,
       );
       worker.onmessage = ({ data }) => {
         if (data.error) reject(Error(data.error));
         else if (data.map) resolve(data.map);
-        else progress(0.12 + data.progress * 0.86, data.message);
+        else progress(0.16 + data.progress * 0.83, data.message);
       };
       worker.onerror = () =>
         reject(

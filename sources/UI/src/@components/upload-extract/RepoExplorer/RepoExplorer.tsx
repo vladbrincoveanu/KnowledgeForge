@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import React, { useState } from "react";
 import {
   Github,
@@ -163,9 +164,21 @@ const RepoExplorer: React.FC<RepoExplorerProps> = ({ onExtractionStarted }) => {
                     <Github size={16} className="repo-item__icon" />
                   )}
                   <div className="repo-item__info">
-                    <span className="repo-item__url">
-                      {repo.url.replace(/\/$/, "")}
-                    </span>
+                    {hosted && repo.status === "completed" && repo.taskId ? (
+                      <Link
+                        className="repo-item__map"
+                        to="/code-architecture"
+                        state={{ project: repo.taskId }}
+                      >
+                        {repo.url
+                          .replace(/^https:\/\/github\.com\//, "")
+                          .replace(/\/$/, "")}
+                      </Link>
+                    ) : (
+                      <span className="repo-item__url">
+                        {repo.url.replace(/\/$/, "")}
+                      </span>
+                    )}
                     <span className="repo-item__message">{repo.message}</span>
                     {(repo.status === "pending" ||
                       repo.status === "scanning" ||
@@ -231,12 +244,13 @@ const RepoExplorer: React.FC<RepoExplorerProps> = ({ onExtractionStarted }) => {
                       repo.archive ||
                       repo.url.startsWith("https://")) && (
                       <button
-                        className="btn-rerun"
+                        className={hosted ? "btn-rescan" : "btn-rerun"}
                         onClick={() => startExtraction(repo.url, appendMode)}
                         title="Re-extract"
                         disabled={isExtracting}
                       >
                         <RotateCcw size={14} />
+                        {hosted && "Rescan"}
                       </button>
                     )}
                   {(repo.status === "idle" || repo.status === "failed") && (
@@ -280,24 +294,26 @@ const RepoExplorer: React.FC<RepoExplorerProps> = ({ onExtractionStarted }) => {
           {!hosted && repos.some((repo) => repo.archive) && (
             <small>Local archives are added to the existing graph.</small>
           )}
-          <button
-            className="btn-extract"
-            onClick={extractAll}
-            disabled={idleCount === 0 || (hosted && isExtracting)}
-          >
-            {isExtracting && idleCount === 0 ? (
-              <>
-                <Loader size={16} className="spin" /> Extracting...
-              </>
-            ) : (
-              <>
-                <Play size={16} /> Extract{" "}
-                {idleCount > 0
-                  ? `${idleCount} Repo${idleCount > 1 ? "s" : ""}`
-                  : "All"}
-              </>
-            )}
-          </button>
+          {(!hosted || idleCount > 0 || isExtracting) && (
+            <button
+              className="btn-extract"
+              onClick={extractAll}
+              disabled={idleCount === 0 || (hosted && isExtracting)}
+            >
+              {isExtracting && idleCount === 0 ? (
+                <>
+                  <Loader size={16} className="spin" /> Extracting...
+                </>
+              ) : (
+                <>
+                  <Play size={16} /> Extract{" "}
+                  {idleCount > 0
+                    ? `${idleCount} Repo${idleCount > 1 ? "s" : ""}`
+                    : "All"}
+                </>
+              )}
+            </button>
+          )}
           <button
             className="btn-clear-repos"
             onClick={clearAll}

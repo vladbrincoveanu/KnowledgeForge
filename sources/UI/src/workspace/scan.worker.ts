@@ -13,9 +13,10 @@ import language9 from '@vscode/tree-sitter-wasm/wasm/tree-sitter-cpp.wasm?url';
 import language10 from '@vscode/tree-sitter-wasm/wasm/tree-sitter-c-sharp.wasm?url';
 import { unzipSync } from 'fflate';
 import { parse } from 'yaml';
-import { buildMap, type SymbolInfo, type Unit } from './map';
+import type { Coverage, SymbolInfo, Unit, Link } from './map';
 import {
-  MB,
+  archiveLimit,
+  isTest,
   fileLimit,
   scanLimit,
   includePath,
@@ -23,7 +24,7 @@ import {
   compose,
   isCode,
 } from './sourceFiles';
-import { loadGitHubTree } from './githubTree';
+import { projectMap, type Source } from './project';
 
 const grammar: Record<string, string> = {
   python: language0,
@@ -85,12 +86,8 @@ function extract(node: Node, file: string, language: string) {
           call?.childForFieldName('constructor') ??
           call?.childForFieldName('method');
         if (!target) continue;
-        const id =
-          target.childForFieldName('attribute') ??
-          target.childForFieldName('property') ??
-          target.childForFieldName('field') ??
-          target;
-        if (id.text.length <= 100) calls.add(id.text);
+        if (target.type === 'identifier' && target.text.length <= 100)
+          calls.add(target.text);
       }
     }
     result.push({
@@ -101,146 +98,241 @@ function extract(node: Node, file: string, language: string) {
       line: item.startPosition.row + 1,
       calls: [...calls],
     });
-    if (result.length >= 250) break;
   }
   return result;
 }
 
-async function unpack(archive: Blob) {
-  if (archive.size > 40 * MB)
-    throw new Error('Choose a smaller folder or ZIP under 40 MB.');
-  let count = 0,
-    total = 0,
-    skipped = 0;
-  let files: ReturnType<typeof unzipSync>;
-  try {
-    files = unzipSync(new Uint8Array(await archive.arrayBuffer()), {
-      filter(entry) {
-        const path = entry.name;
-        if (
-          ++count > 30000 ||
-          /(^\/|\\|(^|\/)\.\.(\/|$)|(^|\/)__proto__(\/|$))/.test(path)
-        )
-          throw Error();
-        if (!includePath(path)) return false;
-        if (
-          entry.originalSize > fileLimit ||
-          total + entry.originalSize > scanLimit
-        ) {
-          skipped++;
-          return false;
+function imports(node: Node, language: string) {
+  const found: Source['imports'] = [];
+  for (const item of node.namedChildren) {
+    if (!item) continue;
+    const line = item.startPosition.row + 1;
+    if (language === 'python') {
+      if (item.type === 'import_from_statement') {
+        const id = item.childForFieldName('module_name')?.text;
+        if (id) found.push({ id, line });
+      } else if (item.type === 'import_statement') {
+        for (const entry of item.namedChildren) {
+          if (!entry) continue;
+          const id = entry.childForFieldName('name')?.text ?? entry.text;
+          if (/^[\w.]+$/.test(id)) found.push({ id, line });
         }
-        total += entry.originalSize;
-        return true;
-      },
-    });
-  } catch {
-    throw new Error(
-      'Cannot read this ZIP. Select an unencrypted project archive or a local folder.',
-    );
+      }
+    } else if (
+      item.type === 'import_statement' ||
+      item.type === 'export_statement'
+    ) {
+      const id = item.childForFieldName('source')?.text.slice(1, -1);
+      if (id) found.push({ id, line });
+    } else if (
+      item.type === 'lexical_declaration' ||
+      item.type === 'variable_declaration'
+    ) {
+      for (const variable of item.namedChildren) {
+        const value = variable?.childForFieldName('value');
+        if (
+          value?.type === 'call_expression' &&
+          value.childForFieldName('function')?.text === 'require'
+        ) {
+          const arg = value.childForFieldName('arguments')?.namedChild(0);
+          if (arg?.type === 'string')
+            found.push({ id: arg.text.slice(1, -1), line });
+        }
+      }
+    }
   }
-  const keys = Object.keys(files);
-  const common = keys[0]?.split('/')[0] + '/';
-  const trim = keys.every((k) => k.startsWith(common)) ? common.length : 0;
-  return { files, trim, skipped, coverage: undefined };
+  return found;
 }
 
-async function analyze(repo: string, archive?: Blob) {
-  const input = archive
-    ? await unpack(archive)
-    : await loadGitHubTree(repo, (progress, message) =>
-        self.postMessage({ progress: progress * 0.8, message }),
-      );
-  const { files, trim, coverage } = input;
-  let skipped = input.skipped;
+const decoder = new TextDecoder();
+function unpack(bytes: Uint8Array, coverage: Coverage) {
+  let count = 0,
+    total = 0;
+  const accepted = new Set<string>();
+  const files = unzipSync(bytes, {
+    filter(entry) {
+      const path = entry.name;
+      if (
+        ++count > 100000 ||
+        /(^\/|\\|(^|\/)(\.\.|__proto__)(\/|$))/.test(path)
+      )
+        throw Error();
+      if (!path.endsWith('/')) coverage.archive_files++;
+      if (!includePath(path)) return false;
+      if (accepted.has(path)) throw Error();
+      accepted.add(path);
+      const source = !!isCode(path);
+      if (source) coverage.eligible_sources++;
+      if (
+        entry.originalSize > fileLimit ||
+        total + entry.originalSize > scanLimit
+      ) {
+        if (!source) coverage.skipped_manifests++;
+        return false;
+      }
+      total += entry.originalSize;
+      return true;
+    },
+  });
   const keys = Object.keys(files);
-  const units = new Map<string, Unit>(),
+  const prefix = keys[0]?.split('/')[0] + '/';
+  const trim = keys.every((key) => key.startsWith(prefix)) ? prefix.length : 0;
+  const entries = new Map<string, Uint8Array>();
+  for (const key of keys) entries.set(key.slice(trim), files[key]);
+  return entries;
+}
+function progress(value: number, message: string) {
+  self.postMessage({ progress: value, message });
+}
+
+async function analyze(repo: string, archive: Blob) {
+  if (archive.size > archiveLimit)
+    throw Error('Choose a project ZIP up to 150 MB.');
+  const coverage: Coverage = {
+    archive_files: 0,
+    eligible_sources: 0,
+    test_files: 0,
+    skipped_manifests: 0,
+    syntax_warnings: 0,
+  };
+  let files: Map<string, Uint8Array>;
+  try {
+    const bytes = new Uint8Array(await archive.arrayBuffer());
+    // GitHub stores the revision in the end-of-central-directory comment.
+    if (
+      bytes.length >= 62 &&
+      bytes[bytes.length - 62] === 80 &&
+      bytes[bytes.length - 61] === 75 &&
+      bytes[bytes.length - 60] === 5 &&
+      bytes[bytes.length - 59] === 6 &&
+      bytes[bytes.length - 42] === 40
+    ) {
+      const revision = decoder.decode(bytes.subarray(-40));
+      if (/^[0-9a-f]{40}$/.test(revision)) coverage.revision = revision;
+    }
+    files = unpack(bytes, coverage);
+  } catch {
+    throw Error(
+      'Cannot read this ZIP. Choose an unencrypted archive with fewer than 100,000 entries.',
+    );
+  }
+  const roots = new Map<string, Unit>(),
     declared = new Map<string, Unit>();
-  const links: {
-    from: string;
-    to: string;
-    label: string;
-    description: string;
-  }[] = [];
+  const aliases = new Map<string, string>();
+  const workspaceLinks = new Map<string, string>();
+  const deps: Link[] = [];
   const sources: string[] = [];
-  const decoder = new TextDecoder();
   const project = repo.split('/').pop()!;
-  for (const key of keys) {
-    const path = key.slice(trim);
+  // A package can be a library. Only promote an independent entry point,
+  // runtime declaration or Compose service to a container candidate.
+  for (const [path, data] of files) {
+    if (isCode(path)) {
+      sources.push(path);
+      continue;
+    }
+    if (isTest(path)) continue;
     const parts = path.split('/'),
       base = parts.pop()!,
       dir = parts.join('/');
     if (manifests.has(base)) {
-      if (!units.has(dir) || units.get(dir)?.technology === 'Docker') {
-        const name = dir || project;
-        units.set(dir, {
-          name,
-          technology: manifests.get(base)!,
-          description: 'Declared in ' + path,
-          container_type: 'service',
-        });
+      const technology = manifests.get(base)!;
+      let runtime = base !== 'package.json';
+      if (base === 'package.json') {
+        try {
+          const pkg = JSON.parse(decoder.decode(data));
+          if (typeof pkg.name === 'string') aliases.set(pkg.name, dir);
+          for (const [alias, spec] of Object.entries(pkg.dependencies ?? {})) {
+            if (typeof spec !== 'string') continue;
+            const workspace = spec.match(/^workspace:((?:@[^/]+\/)?[^@*^~]+)@/);
+            if (workspace) workspaceLinks.set(alias, workspace[1]);
+          }
+          runtime = !!(
+            pkg.scripts?.start ||
+            pkg.scripts?.serve ||
+            pkg.bin ||
+            (pkg.main &&
+              /(^|\/)(app|web|frontend|client|server|api)$/.test(dir))
+          );
+        } catch {
+          coverage.skipped_manifests++;
+        }
       }
+      if (dir && !runtime) continue;
+      if (!roots.has(dir) || roots.get(dir)?.technology === 'Node.js')
+        roots.set(dir, {
+          name: dir || project,
+          technology,
+          description: 'Inferred from ' + path + '.',
+          container_type: 'inferred',
+        });
     } else if (compose.test(base)) {
-      let config;
       try {
-        config = parse(decoder.decode(files[key]), {
+        const config = parse(decoder.decode(data), {
           maxAliasCount: 10,
           logLevel: 'silent',
         });
-      } catch {
-        continue;
-      }
-      for (const [name, value] of Object.entries(config?.services || {})) {
-        if (!value || typeof value !== 'object') continue;
-        const service = value as {
-          depends_on?: string[] | Record<string, unknown>;
-          build?: string | { context: string };
-        };
-        declared.set(name, {
-          name,
-          technology: 'Docker',
-          description: 'Declared in ' + path,
-          container_type: 'service',
-        });
-        const build =
-          typeof service.build === 'string'
-            ? service.build
-            : service.build?.context;
-        if (build) {
-          const folder = [dir, build]
-            .filter(Boolean)
-            .join('/')
-            .split('/')
-            .filter((p) => p && p !== '.')
-            .join('/');
-          units.set(folder, declared.get(name)!);
+        for (const [name, value] of Object.entries(config?.services || {})) {
+          if (!value || typeof value !== 'object') continue;
+          const service = value as {
+            build?: string | { context?: string };
+            depends_on?: string[] | Record<string, unknown>;
+          };
+          const unit = {
+            name,
+            technology: 'Docker',
+            description: 'Declared in ' + path + '.',
+            container_type: 'service',
+          };
+          declared.set(name, unit);
+          const build =
+            typeof service.build === 'string'
+              ? service.build
+              : service.build?.context;
+          if (typeof build === 'string') {
+            const root = [dir, build]
+              .join('/')
+              .split('/')
+              .filter((p) => p && p !== '.')
+              .join('/');
+            roots.set(root, unit);
+          }
+          const depends = service.depends_on ?? [];
+          for (const target of Array.isArray(depends)
+            ? depends
+            : Object.keys(depends)) {
+            if (
+              typeof target === 'string' &&
+              Object.hasOwn(config.services, target)
+            )
+              deps.push({
+                from: name,
+                to: target,
+                label: 'depends_on',
+                description:
+                  name + ' depends on ' + target + ' in ' + path + '.',
+              });
+          }
         }
-        const deps = service.depends_on || [];
-        for (const target of Array.isArray(deps) ? deps : Object.keys(deps))
-          if (typeof target === 'string')
-            links.push({
-              from: name,
-              to: target,
-              label: 'depends_on',
-              description: name + ' depends on ' + target + ' in ' + path + '.',
-            });
+      } catch {
+        coverage.skipped_manifests++;
       }
-    } else sources.push(key);
+    }
+  }
+  for (const [alias, key] of workspaceLinks) {
+    const path = aliases.get(key);
+    if (path !== undefined && !aliases.has(alias)) aliases.set(alias, path);
   }
   if (sources.length)
     await Parser.init({
       locateFile: () => new URL(wasm, self.location.origin).href,
     });
-  const parsers = new Map<string, Parser>(),
-    symbols: SymbolInfo[] = [];
+  const parsers = new Map<string, Parser>();
+  const result: Source[] = [];
   let scanned = 0;
-  for (const key of sources.sort((a, b) => a.length - b.length)) {
-    if (scanned >= 500 || symbols.length >= 10000) {
-      skipped += sources.length - scanned;
-      break;
-    }
-    const file = key.slice(trim),
-      language = isCode(file);
+  const granular = sources.filter((p) => !isTest(p)).length <= 30;
+  let last = 0;
+  for (const file of sources) {
+    const language = isCode(file);
     if (!parsers.has(language)) {
       const parser = new Parser();
       parser.setLanguage(
@@ -250,38 +342,60 @@ async function analyze(repo: string, archive?: Blob) {
       );
       parsers.set(language, parser);
     }
-    const tree = parsers.get(language)!.parse(decoder.decode(files[key]));
+    const tree = parsers.get(language)!.parse(decoder.decode(files.get(file)!));
+    files.delete(file);
     if (tree) {
-      const found = extract(tree.rootNode, file, language);
-      if (!found.length)
-        found.push({
-          name: file,
-          kind: 'module',
-          language,
-          source: file,
-          line: 1,
-          calls: [],
-        });
-      symbols.push(...found);
-      tree.delete();
+      try {
+        if (tree.rootNode.hasError) coverage.syntax_warnings++;
+        if (isTest(file)) coverage.test_files++;
+        else {
+          const symbols = granular
+            ? extract(tree.rootNode, file, language)
+            : [];
+          if (granular && !symbols.length)
+            symbols.push({
+              name: file,
+              kind: 'module',
+              language,
+              source: file,
+              line: 1,
+              calls: [],
+            });
+          result.push({
+            path: file,
+            language,
+            imports: imports(tree.rootNode, language),
+            symbols,
+          });
+        }
+        scanned++;
+      } finally {
+        tree.delete();
+      }
     }
-    scanned++;
-    if (scanned % 10 === 0)
-      self.postMessage({
-        progress:
-          (coverage ? 0.8 : 0) +
-          ((coverage ? 0.2 : 1) * scanned) / Math.min(500, sources.length),
-      });
+    if (performance.now() - last > 130) {
+      last = performance.now();
+      progress(
+        0.06 + (0.88 * scanned) / sources.length,
+        'Parsing ' +
+          scanned.toLocaleString('en-US') +
+          ' of ' +
+          sources.length.toLocaleString('en-US') +
+          ' files',
+      );
+    }
   }
   for (const parser of parsers.values()) parser.delete();
-  return buildMap(
+  progress(0.96, 'Resolving dependencies…');
+  return projectMap(
     repo,
-    symbols,
-    units,
-    links,
+    result,
+    roots,
     declared,
+    deps,
+    aliases,
     scanned,
-    skipped,
+    coverage.eligible_sources - scanned,
     coverage,
   );
 }
@@ -289,19 +403,16 @@ async function analyze(repo: string, archive?: Blob) {
 self.onmessage = async ({
   data,
 }: {
-  data: { repo: string; archive?: Blob };
+  data: { repo: string; archive: Blob };
 }) => {
   try {
     self.postMessage({ map: await analyze(data.repo, data.archive) });
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     self.postMessage({
-      error:
-        /^(Choose |Cannot read|No supported|More than |GitHub |Could not read)/.test(
-          message,
-        )
-          ? message
-          : 'Could not parse this project. Try a smaller folder or reload the workspace.',
+      error: /^(Choose |Cannot read|No supported|More than )/.test(message)
+        ? message
+        : 'Could not parse this project. Try a smaller folder or reload the workspace.',
     });
   }
 };

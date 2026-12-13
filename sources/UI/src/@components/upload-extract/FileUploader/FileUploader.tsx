@@ -120,7 +120,7 @@ const FileUploader: React.FC<FileUploaderProps> = ({ showNotification }) => {
                 Use an example repository
               </button>
               <p>
-                Large repositories get a partial scan across project folders.
+                Scan all supported source files in archives up to 150 MB.
                 For private code, use Local Folder. Files stay in this tab.
               </p>
             </div>

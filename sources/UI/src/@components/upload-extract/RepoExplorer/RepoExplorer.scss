@@ -111,3 +111,19 @@
     transform: rotate(360deg);
   }
 }
+
+.work-app .repo-explorer {
+  .repo-item__map {
+    color: var(--p-action);
+    font-weight: 600;
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+  .repo-item__stats {
+    flex-wrap: wrap;
+  }
+  .btn-rescan {
+    padding-inline: 12px;
+  }
+}

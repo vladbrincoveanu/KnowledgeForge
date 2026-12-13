@@ -60,16 +60,18 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
   await page.getByRole('link', { name: 'Open architecture map' }).click();
   await page.getByRole('button', { name: 'Component', exact: true }).click();
   await page
-    .locator('.react-flow__node')
+    .getByTestId('map-node')
     .filter({ hasText: 'receipt' })
     .first()
     .click();
+  await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await page
     .getByRole('button', { name: 'What calls this?', exact: true })
     .click();
   await expect(page.getByText('receipt is used by submit.')).toBeVisible();
+  expect(new URL(page.url()).search).toBe('');
   await page.reload();
-  await expect(page.locator('.react-flow__node').first()).toBeVisible();
+  await expect(page.getByTestId('map-node').first()).toBeVisible();
   const other = await context.newPage();
   await other.goto(new URL('/code-architecture', base).href);
   await expect(
@@ -104,57 +106,55 @@ test('cancelling the public archive request returns the queue to idle', async (t
   await expect(page.getByRole('button', { name: /^Extract/ })).toBeEnabled();
 });
 
-test('a large public archive yields a partial map that survives reload', async (t) => {
+test('a project with over 500 files keeps its last import and readable C4 scope', async (t) => {
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
-  const context = await browser.newContext();
-  const sha = 'abcd'.repeat(10);
-  const source = 'export function checkout() { return true }';
-  const headers = { 'Access-Control-Allow-Origin': '*' };
-  const entry = (path, size) => ({ path, size, type: 'blob', mode: '100644' });
-  const tree = [
-    entry('api/package.json', 100),
-    entry('api/main.ts', source.length),
-    entry('api/big.ts', 5 * 1024 * 1024),
-    entry('api/missing.ts', 12),
-  ];
-  await context.route('**/api/github?*', (route) =>
-    route.fulfill({ status: 413 }),
-  );
-  await context.route('https://api.github.com/**', (route) =>
-    route.fulfill({ headers, json: { tree, sha, truncated: false } }),
-  );
-  const reads = [];
-  await context.route('https://raw.githubusercontent.com/**', (route) => {
-    const path = new URL(route.request().url()).pathname;
-    reads.push(path);
-    return route.fulfill({
-      headers,
-      ...(path.endsWith('/main.ts') ? { body: source } : { status: 404 }),
-    });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
   });
-  const page = await context.newPage();
+  const files = {
+    'shop/package.json': strToU8('{"name":"shop"}'),
+    'shop/src/cart/index.ts': strToU8('export function order() {}'),
+    'shop/src/payments/last.ts': strToU8(
+      "import {order} from '../cart';\nimport Stripe from 'stripe';",
+    ),
+    'shop/tests/fake.ts': strToU8("import Redis from 'ioredis';"),
+  };
+  for (let i = 0; i < 510; i++)
+    files['shop/src/cart/f' + i + '.ts'] = strToU8(
+      'export const f' + i + ' = ' + i,
+    );
+  await page.route('**/api/github?*', (route) =>
+    route.fulfill({
+      body: Buffer.from(zipSync(files)),
+      contentType: 'application/zip',
+    }),
+  );
   await page.goto(new URL('/workspace', base).href);
   await page.getByLabel('Repository URL').fill('https://github.com/acme/shop');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await page.getByRole('button', { name: /^Extract/ }).click();
   const row = page.getByTestId('repo-row');
-  const summary = 'Partial scan · 1 of 3 eligible source files';
-  await expect(row).toContainText(summary, { timeout: 15000 });
-  expect(reads.sort()).toEqual([
-    `/acme/shop/${sha}/api/main.ts`,
-    `/acme/shop/${sha}/api/missing.ts`,
-  ]);
-  await page.reload();
-  await expect(row).toContainText(summary);
+  await expect(row).toContainText('513 of 513', { timeout: 8500 });
   const download = page.waitForEvent('download');
   await row.getByTitle('Download C4 JSON for MCP').click();
   const map = JSON.parse(await readFile(await (await download).path(), 'utf8'));
-  expect(map.metadata).toMatchObject({
-    partial: true,
-    files_scanned: 1,
-    files_skipped: 2,
-    coverage: { revision: sha, read_failures: 1, eligible_sources: 3 },
-  });
-  expect(map.components[0].source_file).toBe('api/main.ts');
+  expect(map.metadata.partial).toBe(false);
+  expect(map.relationships.components).toMatchObject([
+    { from: 'payments', to: 'cart', label: 'imports' },
+  ]);
+  expect(map.relationships.context).toMatchObject([
+    { from: 'shop', to: 'Stripe' },
+  ]);
+  await page.reload();
+  await expect(row).toContainText('513 of 513');
+  await page.getByRole('link', { name: 'Open architecture map' }).click();
+  await page.getByRole('button', { name: 'Component', exact: true }).click();
+  await expect(page.getByTestId('map-summary')).toContainText('2 components');
+  const cards = page.getByTestId('map-node');
+  await expect(cards).toHaveCount(2);
+  expect((await cards.first().boundingBox()).width).toBeGreaterThan(150);
+  await page.getByRole('button', { name: 'Data', exact: true }).click();
+  await expect(page.getByTestId('map-summary')).toContainText('2 components');
+  await expect(page.getByTestId('data-row')).toHaveCount(2);
 });

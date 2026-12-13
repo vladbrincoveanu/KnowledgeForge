@@ -1,5 +1,7 @@
 // Public, credential-free GitHub archive relay. Only the browser reads source files.
-const limit = 4 * 1024 * 1024;
+import { once } from 'node:events';
+
+const limit = 150 * 1024 * 1024;
 
 export default async function github(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -14,12 +16,18 @@ export default async function github(req, res) {
   ) {
     return fail(400, 'Enter a public GitHub repository.');
   }
+  const controller = new AbortController();
+  const signal = AbortSignal.any([
+    controller.signal,
+    AbortSignal.timeout(105000),
+  ]);
+  res.once('close', () => controller.abort());
   try {
     const upstream = await fetch(
       'https://codeload.github.com/' + repo + '/zip/HEAD',
       {
         redirect: 'error',
-        signal: AbortSignal.timeout(20000),
+        signal,
         headers: { 'User-Agent': 'KnowledgeForge-Workspace' },
       },
     );
@@ -29,24 +37,33 @@ export default async function github(req, res) {
         'Cannot read this public repository. Check the URL or choose Local Folder.',
       );
     }
-    let bytes = 0;
-    const chunks = [];
-    for await (const chunk of upstream.body) {
-      bytes += chunk.length;
-      if (bytes > limit)
-        return fail(
-          413,
-          'This repository exceeds 4 MB compressed. Use Local Folder to scan it in your browser.',
-        );
-      chunks.push(chunk);
+    if (Number(upstream.headers.get('content-length')) > limit) {
+      controller.abort();
+      return fail(
+        413,
+        'Archive exceeds 150 MB. Choose a smaller local project folder.',
+      );
     }
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader(
       'Content-Disposition',
       'attachment; filename="repository.zip"',
     );
-    return res.status(200).end(Buffer.concat(chunks));
+    // Keep the GET contract while streaming beyond the buffered response limit.
+    let bytes = 0;
+    for await (const chunk of upstream.body) {
+      bytes += chunk.length;
+      if (bytes > limit) {
+        controller.abort();
+        res.destroy();
+        return;
+      }
+      if (!res.write(chunk)) await once(res, 'drain', { signal });
+    }
+    res.end();
   } catch {
+    if (res.destroyed) return;
+    if (res.headersSent) return res.destroy();
     return fail(502, 'GitHub did not respond. Retry or select a local folder.');
   }
 }
