@@ -28,9 +28,14 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
-      - name: Build the scanner from the trusted target branch
+      - name: Install the trusted scanner
         run: |
-          git switch --detach "$BASE_SHA"
+          scanner="$BASE_SHA"
+          # Bootstrap the PR that introduces the scanner with a reviewed snapshot.
+          if ! git cat-file -e "$scanner:scripts/review_ci.sh" 2>/dev/null; then
+            scanner=c6e57a9965d7305336196e38bf3d2167f3242b46
+          fi
+          git switch --detach "$scanner"
           npm ci --prefix sources/UI --no-audit --no-fund
           sources/UI/node_modules/.bin/playwright install --with-deps chromium
       - name: Compare both revisions through local MCP

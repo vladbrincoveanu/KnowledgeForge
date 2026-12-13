@@ -45,6 +45,8 @@ rebuild them with the current scanner.
 
 The hosted project builds from `sources/UI` with `npm run build:workspace`.
 It is independent of the homepage, presentation and local FastAPI server.
+The root Vercel project serves the presentation. Its ignored build step skips
+workspace-only commits, including changes to the review jobs.
 To check a release, run `node e2e/check-workspace.mjs https://knowledge-forge-workspace.vercel.app`
 from `sources/UI` with Chrome installed.
 
@@ -115,8 +117,9 @@ The report is advisory and does not approve, comment on or merge changes.
 
 - GitHub runs `.github/workflows/knowledgeforge-review.yml` on PR open,
   reopen and updates. GitLab includes `.gitlab/knowledgeforge-review.yml`
-  from `.gitlab-ci.yml` for merge request pipelines. The scanner must already
-  be installed on the trusted target branch. Both jobs need Git history.
+  from `.gitlab-ci.yml` for merge request pipelines. Both jobs need Git history.
+  They build the scanner from the trusted base revision. When the base predates
+  the scanner, the jobs use a pinned snapshot for the initial review.
 - The jobs create temporary ZIPs from the merge base and proposed commit,
   scan them in isolated Chromium using the trusted scanner, and query each
   map with the read-only `review_diff` MCP tool. No patch, map or source
