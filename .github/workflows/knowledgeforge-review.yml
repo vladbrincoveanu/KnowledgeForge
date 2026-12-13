@@ -1,0 +1,43 @@
+name: Architecture review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: architecture-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  architecture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Build the scanner from the trusted target branch
+        run: |
+          git switch --detach "$BASE_SHA"
+          npm ci --prefix sources/UI --no-audit --no-fund
+          sources/UI/node_modules/.bin/playwright install --with-deps chromium
+      - name: Compare both revisions through local MCP
+        run: bash scripts/review_ci.sh "$BASE_SHA" "$HEAD_SHA" "$RUNNER_TEMP/review"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knowledgeforge-impact
+          path: ${{ runner.temp }}/review/
+          retention-days: 1
+          if-no-files-found: error

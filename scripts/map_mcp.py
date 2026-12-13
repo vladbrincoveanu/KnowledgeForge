@@ -10,10 +10,11 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Literal
 
+from map_impact import change_impact, file_edges, files_for
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-View = Literal["Portfolio", "Context", "Container", "Component"]
+View = Literal["Portfolio", "Context", "Container", "Component", "Code"]
 Record = dict[str, Any]
 READ_ONLY = ToolAnnotations(
     readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False
@@ -50,7 +51,7 @@ def index_map(snapshot: Record) -> dict[str, dict[str, Record]]:
                 "description": item.get("description") or item.get("purpose", ""),
                 **{
                     k: item[k]
-                    for k in ("technology", "container", "source_file")
+                    for k in ("technology", "role", "container", "source_file", "line")
                     if item.get(k)
                 },
                 "incoming": [],
@@ -67,6 +68,45 @@ def index_map(snapshot: Record) -> dict[str, dict[str, Record]]:
             if src and dst and dst["name"] not in src["outgoing"]:
                 src["outgoing"].append(dst["name"])
                 dst["incoming"].append(src["name"])
+    # File paths must retain Git's case sensitivity. Qualify symbols by path.
+    code: dict[str, Record] = {}
+    views["Code"] = code
+
+    def add_code(owner: str, name: str, file: str, description: str) -> None:
+        code[name] = {
+            "view": "Code",
+            "name": name,
+            "source_file": file,
+            "component": owner,
+            "description": description,
+            "incoming": [],
+            "outgoing": [],
+        }
+
+    for component in snapshot.get("components", []):
+
+        for path in component.get("files", []):
+            add_code(
+                component["name"], path, path, "Source file in " + component["name"]
+            )
+        symbols = {}
+        for symbol in component.get("symbols", []):
+            symbol_path = symbol["source_file"]
+            name = symbol_path + "#" + symbol["name"]
+            symbols[symbol["name"]] = name
+            add_code(
+                component["name"], name, symbol_path, symbol.get("description", "")
+            )
+        for call in component.get("calls", []):
+            source = symbols.get(call["from"])
+            target = symbols.get(call["to"])
+            if source and target:
+                code[source]["outgoing"].append(target)
+                code[target]["incoming"].append(source)
+    for source, target, _ in file_edges(snapshot):
+        if target not in code[source]["outgoing"]:
+            code[source]["outgoing"].append(target)
+            code[target]["incoming"].append(source)
     if not views["Portfolio"]:
         raise ValueError("Missing system name")
     return views
@@ -74,13 +114,24 @@ def index_map(snapshot: Record) -> dict[str, dict[str, Record]]:
 
 def build_server(snapshot: Record) -> FastMCP:
     views = index_map(snapshot)
+    paths = {
+        component["name"]: files_for(component)
+        for component in snapshot.get("components", [])
+    }
     server = FastMCP("KnowledgeForge", log_level="ERROR")
 
     def lookup(view: View, name: str) -> Record:
-        item = views[view].get(name.strip().casefold())
+        item = views[view].get(name if view == "Code" else name.strip().casefold())
         if not item:
             raise ValueError("Unknown node in this view. Use search_map to get names.")
         return item
+
+    @server.tool(annotations=READ_ONLY)
+    def review_diff(
+        changed_paths: list[str], base_revision: str | None = None
+    ) -> Record:
+        """Review repository-relative changed paths against the saved base map. Returns system context, file imports, scopes, direct module dependencies and unmapped paths. No source patches needed."""
+        return change_impact(snapshot, changed_paths, base_revision)
 
     @server.tool(annotations=READ_ONLY)
     def search_map(query: str = "", view: View | None = None) -> Record:
@@ -91,7 +142,11 @@ def build_server(snapshot: Record) -> FastMCP:
                 continue
             for node in nodes.values():
                 fields = ("name", "description", "source_file")
-                if any(
+                path_hit = level == "Component" and any(
+                    query.casefold() in p.casefold()
+                    for p in paths.get(node["name"], set())
+                )
+                if path_hit or any(
                     query.casefold() in str(node.get(k, "")).casefold() for k in fields
                 ):
                     matches.append({k: node[k] for k in ("view", *fields) if k in node})
@@ -131,7 +186,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         mcp = build_server(json.loads(args.snapshot.read_text(encoding="utf-8")))
-    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+    except (OSError, KeyError, IndexError, ValueError, TypeError, AttributeError):
         parser.error(
             "Choose a readable KnowledgeForge map with unique names in each view."
         )

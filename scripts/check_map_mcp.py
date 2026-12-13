@@ -19,14 +19,30 @@ class TestMapTools(unittest.IsolatedAsyncioTestCase):
         snapshot = {
             "system_context": {"name": "Orders", "owner": "private-user"},
             "containers": [{"name": name} for name in ("API", "Queue", "Mail")],
-            "components": [{"name": "send()", "source_file": "mail.py"}],
+            "metadata": {"coverage": {"revision": "1" * 40}},
+            "components": [
+                {
+                    "name": "send()",
+                    "source_file": "mail.py",
+                    "container": "Mail",
+                    "files": ["mail.py", "messages/subject.py"],
+                },
+                {
+                    "name": "ingest",
+                    "source_file": "in.py",
+                    "files": ["in.py"],
+                    "container": "Mail",
+                },
+            ],
+            "cross_imports": [[2, 1, 7]],
             "relationships": {
+                "components": [{"from": "ingest", "to": "send()", "label": "imports"}],
                 "containers": [
                     {"from": "API", "to": "Queue"},
                     {"from": "Queue", "to": "Mail"},
                     {"from": "Queue", "to": "API"},
                     {"from": "Mail", "to": "missing"},
-                ]
+                ],
             },
         }
         with tempfile.TemporaryDirectory() as folder:
@@ -44,7 +60,7 @@ class TestMapTools(unittest.IsolatedAsyncioTestCase):
                 tools = (await client.list_tools()).tools
                 self.assertEqual(
                     {tool.name for tool in tools},
-                    {"search_map", "inspect_node", "trace_path"},
+                    {"search_map", "inspect_node", "trace_path", "review_diff"},
                 )
                 self.assertTrue(all(tool.annotations.readOnlyHint for tool in tools))
                 found = await client.call_tool("search_map", {"query": "mail.py"})
@@ -58,6 +74,46 @@ class TestMapTools(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(node.structuredContent["incoming"], ["Queue"])
                 self.assertEqual(node.structuredContent["outgoing"], [])
+                impact = await client.call_tool(
+                    "review_diff",
+                    {
+                        "changed_paths": ["messages/subject.py", "new file.py"],
+                        "base_revision": "2" * 40,
+                    },
+                )
+                report = impact.structuredContent
+                self.assertEqual(report["unmapped"], ["new file.py"])
+                self.assertEqual(report["affected"][0]["component"], "send()")
+                self.assertEqual(report["affected"][0]["dependents"], ["ingest"])
+                self.assertEqual(
+                    report["affected"][0]["upstream_containers"], ["Queue"]
+                )
+                self.assertEqual(report["revision_status"], "mismatch")
+                self.assertNotIn("private-user", str(report))
+                self.assertTrue(
+                    (
+                        await client.call_tool(
+                            "review_diff", {"changed_paths": ["../secret"]}
+                        )
+                    ).isError
+                )
+                self.assertEqual(
+                    report["file_imports"],
+                    [{"from": "in.py", "to": "messages/subject.py", "line": 7}],
+                )
+                source = await client.call_tool(
+                    "inspect_node", {"view": "Code", "node": "messages/subject.py"}
+                )
+                self.assertEqual(source.structuredContent["incoming"], ["in.py"])
+                exact = await client.call_tool(
+                    "review_diff",
+                    {"changed_paths": ["in.py", "in.py"], "base_revision": "1" * 40},
+                )
+                self.assertEqual(exact.structuredContent["files_changed"], 1)
+                self.assertEqual(exact.structuredContent["revision_status"], "match")
+                self.assertEqual(
+                    exact.structuredContent["affected"][0]["dependencies"], ["send()"]
+                )
                 args = {"view": "Container", "source": "API", "target": "Mail"}
                 trace = await client.call_tool("trace_path", args)
                 self.assertEqual(

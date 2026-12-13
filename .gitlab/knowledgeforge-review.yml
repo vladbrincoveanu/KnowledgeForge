@@ -1,0 +1,26 @@
+# Include from a GitLab project containing the KnowledgeForge scanner.
+knowledgeforge-impact:
+  image: mcr.microsoft.com/playwright:v1.59.1-noble
+  stage: test
+  interruptible: true
+  timeout: 20m
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - head="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git switch --detach "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+    - apt-get update -qq
+    - apt-get install -y --no-install-recommends python3-venv
+    - python3 -m venv /tmp/kf-venv
+    - export PATH="/tmp/kf-venv/bin:$PATH"
+    - python -m pip install uv
+    - npm ci --prefix sources/UI --no-audit --no-fund
+    - bash scripts/review_ci.sh "$CI_MERGE_REQUEST_DIFF_BASE_SHA" "$head" .cache/review
+  artifacts:
+    access: developer
+    expire_in: 1 day
+    paths:
+      - .cache/review/knowledgeforge-impact.json
+      - .cache/review/summary.md
