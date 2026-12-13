@@ -1,0 +1,339 @@
+.work-graph .arch {
+  .scope-scroll {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: auto;
+    padding: 9px;
+  }
+  .scope-boundary,
+  .scope-context {
+    margin: auto;
+    position: relative;
+    flex: none;
+  }
+  .scope-boundary {
+    border: 1.5px dashed #85a2ce;
+    border-radius: 15px;
+    padding: 7px 16px 9px;
+    background: #ffffff78;
+  }
+  .scope-label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 24px;
+    color: #203e6d;
+    margin: 0 0 8px;
+    overflow-wrap: anywhere;
+  }
+  .scope-label span {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 400;
+  }
+  .scope-graph {
+    position: relative;
+    margin: auto;
+  }
+  .scope-node {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    background: white;
+    border: 1px solid #9bb9e7;
+    border-radius: 10px;
+    box-shadow: 0 2px 6px #0f428911;
+    padding: 5px 8px;
+    color: #172848;
+    strong {
+      display: block;
+      max-width: 100%;
+      font-size: 16px;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    small,
+    span {
+      font-size: 12px;
+      line-height: 1.25;
+      color: #486184;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    svg {
+      color: #2751be;
+    }
+    &.project {
+      background: #234eca;
+      color: white;
+      border-color: #153da5;
+    }
+    &.project :is(small, svg, span) {
+      color: white;
+    }
+    &.person {
+      border-radius: 34px 34px 12px 12px;
+      gap: 7px;
+      background: #e6efff;
+    }
+    &.person svg {
+      width: 26px;
+      height: 26px;
+    }
+    &.external {
+      background: #f0f3f8;
+      border-color: #a6b6d1;
+    }
+    &.store {
+      border-radius: 50%/15%;
+      background: #eef6ff;
+    }
+    &[aria-pressed='true'],
+    &:hover {
+      outline: 2px solid #4779ef;
+      outline-offset: 3px;
+      box-shadow: 0 3px 12px #17489615;
+    }
+  }
+  .scope-code {
+    margin: 18px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: white;
+    overflow: auto;
+    min-height: 0;
+    flex: 1;
+  }
+  .scope-code h3 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 16px;
+    padding: 15px 18px;
+    font-family: inherit;
+    letter-spacing: 0;
+    background: #f0f5ff;
+    overflow-wrap: anywhere;
+  }
+  .scope-code article > button {
+    padding: 10px 18px;
+    gap: 12px;
+    border-top: 1px solid var(--line);
+    justify-content: flex-start;
+    text-align: left;
+    width: 100%;
+    min-height: 59px;
+  }
+  .scope-code article > button > span {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .scope-code strong {
+    font: 500 14px/1.5 var(--font-mono, monospace);
+  }
+  .scope-code article > button > small {
+    margin-left: auto;
+    white-space: nowrap;
+  }
+  .scope-code article > button[aria-pressed='true'],
+  .scope-code article > button:hover {
+    background: #edf4ff;
+    color: var(--blue);
+  }
+  .scope-trace {
+    display: flex;
+    gap: 3px 15px;
+    flex-wrap: wrap;
+    padding: 6px 16px 10px 43px;
+  }
+  .scope-trace button {
+    font-size: 13px;
+    color: var(--blue);
+    min-height: 32px;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .arch-bar .arch-back {
+    color: var(--blue);
+    padding: 0 6px;
+    flex-shrink: 0;
+    border-radius: 6px;
+  }
+  .arch-bar .arch-back:hover {
+    background: var(--pale);
+  }
+  .arch-bar .arch-levels button:first-child {
+    margin-right: 7px;
+    border-right: 1px solid #cdd9ed;
+    border-radius: 6px 1px 1px 6px;
+  }
+  .arch-bar .arch-levels button {
+    padding-inline: 11px;
+  }
+  .arch-project-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .arch-project-wrap label {
+    min-width: 0;
+  }
+  .scope-component-label {
+    margin: 15px 18px 0;
+    padding: 12px 14px 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    color: #365582;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .arch-stage.component-scope {
+    border: 1.5px dashed #92acd3;
+    margin: 0 16px 12px;
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .arch-stage.component-scope .arch-canvas {
+    padding: 12px clamp(16px, 2.4vw, 36px);
+  }
+  .arch-stage.component-scope .arch-foot {
+    flex-shrink: 0;
+  }
+  .arch-details .arch-ref {
+    display: block;
+    margin: 10px 0 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  @media (max-width: 1100px) {
+    .arch-bar .arch-levels button {
+      padding: 0 7px;
+      font-size: 13px;
+    }
+    .arch-project-wrap {
+      gap: 4px;
+    }
+  }
+  @media (max-width: 850px) {
+    .arch-project-wrap {
+      grid-column: 1;
+    }
+    .arch-bar .arch-levels button {
+      padding: 0 2px;
+      font-size: 12px;
+    }
+    .arch-bar .arch-levels button:first-child {
+      margin-right: 0;
+    }
+  }
+  @media (max-width: 800px) {
+    .scope-scroll {
+      max-height: 62dvh;
+      min-height: 230px;
+      padding: 16px 8px;
+    }
+    .scope-boundary {
+      padding: 7px 8px 13px;
+    }
+    .scope-label {
+      max-width: 270px;
+      flex-wrap: wrap;
+    }
+    .scope-code {
+      max-height: 52dvh;
+      min-height: 220px;
+      margin: 9px;
+    }
+    .arch-stage.component-scope {
+      margin: 0 5px;
+    }
+    .arch-stage.component-scope .arch-canvas {
+      padding: 8px 10px;
+    }
+    .scope-graph {
+      margin: auto;
+    }
+    .scope-code article > button {
+      padding: 10px;
+    }
+    .scope-code article > button > small {
+      max-width: 27%;
+      white-space: normal;
+      font-size: 12px;
+    }
+  }
+  @media (max-width: 480px) {
+    .arch-bar {
+      padding-inline: 8px;
+    }
+    .arch-bar .arch-levels {
+      gap: 0;
+    }
+    .arch-bar .arch-levels button {
+      font-size: 11.5px;
+      padding: 0 1px;
+      flex: 1 1 auto;
+    }
+    .arch-project-wrap .arch-project > svg:first-child {
+      display: none;
+    }
+    .arch-project-wrap .arch-back {
+      padding: 0;
+      gap: 3px;
+    }
+    .arch-stage .arch-foot {
+      flex-wrap: wrap;
+    }
+  }
+}
+.work-app .arch-mcp {
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 24px;
+  width: min(94vw, 500px);
+  margin: auto;
+  &::backdrop {
+    background: #121d3555;
+  }
+  form {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  h2 {
+    font-size: 23px;
+  }
+  h3 {
+    margin: 18px 0 6px;
+    font-size: 17px;
+  }
+  p {
+    margin: 8px 0;
+  }
+  code {
+    display: block;
+    font: 13px/1.6 monospace;
+    padding: 12px;
+    background: #eff5ff;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+}

@@ -20,6 +20,7 @@ import "reactflow/dist/style.css";
 import dagre from "dagre";
 import axios from "axios";
 import "./CodeArchitectureViewer.scss";
+import { hosted } from "../../../workspace/map";
 import type { ArchitectureChatMessage } from "../../../services/api";
 import { codeArchitectureAPI } from "../../../services/api";
 import { useEnrichmentWS } from "../../../hooks/useEnrichmentWS";
@@ -916,6 +917,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
   } = selState;
   const [viewMode, setViewMode] = useState<"diagram" | "data">("diagram");
 
+  const activeChat = useRef<AbortController | null>(null);
   const [chatMessages, setChatMessages] = useState<ArchitectureChatMessage[]>(
     [],
   );
@@ -1503,7 +1505,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
             name: component.name || `Component ${groupIdx}`,
             entity_type: "component",
             language: component.technology || "Unknown",
-            file_path: component.path || component.file,
+            file_path: component.source_file || component.path || component.file,
             attributes: {
               ...component.attributes,
               component_type: component.component_type,
@@ -1640,7 +1642,11 @@ const CodeArchitectureViewerInner: React.FC = () => {
   useEffect(() => {
     setChatMessages([]);
     setIsChatLoading(false);
-  }, [selectedNode, selectedEdge]);
+    return () => {
+      activeChat.current?.abort();
+      activeChat.current = null;
+    };
+  }, [selectedNode, selectedEdge, selectedLevel]);
 
   useEffect(() => {
     return () => {
@@ -2366,7 +2372,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
 
         // Add component nodes as children
         components.forEach((e, idx) => {
-          let shortName = e.name.includes(".")
+          let shortName = !hosted && e.name.includes(".")
             ? e.name.split(".").pop() || e.name
             : e.name;
 
@@ -2759,6 +2765,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
 
     return {
       selectedLevel,
+      ...(hosted && { components: architecture?.components || [] }),
       system: {
         name: system.name,
         purpose: system.purpose || system.description,
@@ -2839,12 +2846,14 @@ const CodeArchitectureViewerInner: React.FC = () => {
         kind: "node",
         node: {
           id: reviewedSelectedNode.id,
-          name: reviewedSelectedNode.name,
+          name: reviewedSelectedNode.fullName || reviewedSelectedNode.name,
           label: reviewedSelectedNode.label,
           type: reviewedSelectedNode.type,
           level: reviewedSelectedNode.level,
           file: reviewedSelectedNode.file,
           attributes: reviewedSelectedNode.attributes,
+          incoming: reviewedSelectedNode.attributes?.connections?.incoming?.map((link: {name:string})=>link.name),
+          outgoing: reviewedSelectedNode.attributes?.connections?.outgoing?.map((link: {name:string})=>link.name),
           containerMeta: reviewedSelectedNode.containerMeta,
           description:
             nodeDescription ||
@@ -2867,10 +2876,12 @@ const CodeArchitectureViewerInner: React.FC = () => {
   const handleArchitectureChat = useCallback(
     async (message: string) => {
       const trimmedMessage = message.trim();
-      if (!trimmedMessage) {
+      if (!trimmedMessage || activeChat.current) {
         return;
       }
 
+      const request = new AbortController();
+      activeChat.current = request;
       const historyForRequest = chatMessages.slice(-8);
       setChatMessages((currentMessages) => [
         ...currentMessages,
@@ -2890,6 +2901,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
             architecture: buildArchitectureChatContext(),
           },
           {
+            signal: request.signal,
             onDelta: (delta) => {
               if (!delta) {
                 return;
@@ -2897,7 +2909,8 @@ const CodeArchitectureViewerInner: React.FC = () => {
               receivedDelta = true;
               streamedReply += delta;
             },
-            onComplete: () => {
+            onComplete: (source) => {
+              if (request.signal.aborted) return;
               setChatMessages((currentMessages) => {
                 if (!receivedDelta) {
                   return [
@@ -2913,7 +2926,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
                   ...currentMessages,
                   {
                     role: "assistant",
-                    content: streamedReply.trim() || "No response available.",
+                    content: (source === "device" ? "On-device AI · " : "") + (streamedReply.trim() || "No response available."),
                   },
                 ];
               });
@@ -2921,6 +2934,7 @@ const CodeArchitectureViewerInner: React.FC = () => {
           },
         );
       } catch {
+        if (request.signal.aborted) return;
         setChatMessages((currentMessages) => [
           ...currentMessages,
           {
@@ -2929,7 +2943,10 @@ const CodeArchitectureViewerInner: React.FC = () => {
           },
         ]);
       } finally {
-        setIsChatLoading(false);
+        if (activeChat.current === request) {
+          activeChat.current = null;
+          setIsChatLoading(false);
+        }
       }
     },
     [buildArchitectureChatContext, buildSelectionChatContext, chatMessages],

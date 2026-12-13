@@ -169,8 +169,8 @@ const PortfolioNode: React.FC<PortfolioNodeProps> = memo(({ data }) => {
         </div>
 
         <div className="portfolio-node__meta">
-          <span className="portfolio-node__pill">{containersCount} containers</span>
-          <span className="portfolio-node__pill">{componentsCount} components</span>
+          <span className="portfolio-node__pill">{containersCount} container{containersCount === 1 ? "" : "s"}</span>
+          <span className="portfolio-node__pill">{componentsCount} component{componentsCount === 1 ? "" : "s"}</span>
         </div>
 
         {topContributor?.name && (

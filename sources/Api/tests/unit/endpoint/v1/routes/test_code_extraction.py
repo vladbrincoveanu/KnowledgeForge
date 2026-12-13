@@ -4,17 +4,17 @@ import io
 import json
 import zipfile
 from datetime import datetime, timezone
+from unittest.mock import Mock, patch
 
 import pytest
-from unittest.mock import patch, Mock
 from fastapi.testclient import TestClient
 
 
 @pytest.fixture(scope="module")
 def client():
     """Create a FastAPI TestClient with only the code extraction router."""
-    from fastapi import FastAPI
     from app.endpoint.v1.routes.code_extraction import router
+    from fastapi import FastAPI
 
     app = FastAPI()
     app.include_router(router, prefix="/api/v1/code")
@@ -50,13 +50,27 @@ class TestExtractFromGitHub:
         assert data["status"] == "pending"
         assert "task_id" in data
 
-    def test_invalid_github_url_returns_400(self, client):
-        """Non-GitHub URL should return 400."""
+    @pytest.mark.parametrize(
+        "url", ["not-a-url", "https://github.com/owner", "file:///repo"]
+    )
+    def test_invalid_github_url_returns_400(self, client, url):
+        """Reject invalid repository URLs before scheduling a download."""
         response = client.post(
             "/api/v1/code/extract-from-github",
-            json={"github_url": "https://bitbucket.org/owner/repo"},
+            json={"github_url": url},
         )
         assert response.status_code == 400
+
+    def test_supported_git_host_is_queued(self, client):
+        with patch(
+            "app.endpoint.v1.routes.code_extraction._clone_and_extract"
+        ) as clone:
+            response = client.post(
+                "/api/v1/code/extract-from-github",
+                json={"github_url": "https://bitbucket.org/owner/repo"},
+            )
+        assert response.status_code == 202
+        clone.assert_called_once()
 
     def test_github_url_required(self, client):
         """github_url is a required field."""
@@ -174,7 +188,9 @@ class TestArchitectureEndpoint:
 
         route_module.scan_tasks.clear()
 
-        response = client.get("/api/v1/code/architecture")
+        # A cold start has neither in-memory scans nor a previous map on disk.
+        with patch.object(route_module, "_load_latest_c4_from_json", return_value={}):
+            response = client.get("/api/v1/code/architecture")
 
         assert response.status_code == 200
         data = response.json()
@@ -201,8 +217,8 @@ class TestArchitectureEndpoint:
         }
         assert len(dependency_names) >= 5
 
-    def test_runtime_extraction_ignored_when_bundled_demo_exists(self, client):
-        """Bundled demo takes precedence; in-memory runtime extractions are only used when no bundled demo exists."""
+    def test_completed_runtime_extraction_precedes_bundled_demo(self, client):
+        """After a scan the viewer must open the user's result."""
         from app.endpoint.v1.routes import code_extraction as route_module
 
         route_module.scan_tasks.clear()
@@ -230,7 +246,7 @@ class TestArchitectureEndpoint:
         route_module.scan_tasks.clear()
 
         assert response.status_code == 200
-        assert response.json()["system_context"]["name"] == "airbyte"
+        assert response.json()["system_context"]["name"] == "Runtime Extraction"
 
 
 class TestNodeDescription:
@@ -399,15 +415,18 @@ class TestArchitectureChat:
 class TestGitHubScanRequestFullHistory:
     """Tests for the full_history field added to GitHubScanRequest."""
 
-    def test_full_history_default_false(self):
+    def test_full_history_default_true_for_ownership(self):
         from app.endpoint.v1.routes.code_extraction import GitHubScanRequest
         request = GitHubScanRequest(github_url="https://github.com/owner/repo")
-        assert request.full_history is False
-
-    def test_full_history_explicit_true(self):
-        from app.endpoint.v1.routes.code_extraction import GitHubScanRequest
-        request = GitHubScanRequest(github_url="https://github.com/owner/repo", full_history=True)
         assert request.full_history is True
+
+    def test_full_history_explicit_false(self):
+        from app.endpoint.v1.routes.code_extraction import GitHubScanRequest
+
+        request = GitHubScanRequest(
+            github_url="https://github.com/owner/repo", full_history=False
+        )
+        assert request.full_history is False
 
 
 class TestUploadStart:
@@ -558,3 +577,176 @@ class TestUploadStatus:
         data = status.json()
         assert set(data["received_chunks"]) == {0, 2}
         assert data["missing_chunks"] == [1]
+
+
+@pytest.mark.parametrize(
+    "data", [b"bad zip", _make_zip({"../oops": "data"}), _make_zip({})]
+)
+def test_bad_archive_is_client_error(client, data):
+    response = client.post(
+        "/api/v1/code/upload-repo", files={"file": ("sample.zip", data)}
+    )
+    assert response.status_code == 400
+    assert "tmp" not in response.json()["detail"]
+
+
+def test_scan_cleanup_only_owns_its_temp_dir(client, tmp_path, monkeypatch):
+    from app.endpoint.v1.routes import code_extraction as routes
+
+    parent = tmp_path / "scratch"
+    parent.mkdir()
+    other = parent / "keep.txt"
+    other.write_text("unchanged")
+    work = parent / "run"
+    work.mkdir()
+    monkeypatch.setattr(routes.tempfile, "mkdtemp", lambda **kw: str(work))
+    model = {
+        "system_context": {"name": "mailer"},
+        "containers": [],
+        "components": [],
+        "metadata": {"repo_name": "mailer"},
+    }
+    with (
+        patch.object(routes.C4ArchitectureExtractor, "extract", return_value=model),
+        patch.object(routes, "_persist_extraction_run"),
+        patch.object(routes, "_save_c4_to_json"),
+    ):
+        result = client.post(
+            "/api/v1/code/upload-repo",
+            files={"file": ("demo.zip", _make_zip({"main.py": "pass"}))},
+        )
+        task = routes.scan_tasks[result.json()["task_id"]]
+    assert other.read_text() == "unchanged"
+    assert not work.exists()
+    assert task["c4_architecture"]["metadata"]["repo_name"] == "upload/mailer"
+
+
+def test_cancel_removes_only_the_requested_session(client):
+    from app.endpoint.v1.routes import code_extraction as routes
+
+    body = {
+        "filename": "sample.zip",
+        "total_chunks": 1,
+        "expected_size_bytes": 4,
+        "expected_sha256": "0" * 64,
+    }
+    session = client.post("/api/v1/code/upload/start", json=body).json()
+    sid = session["session_id"]
+    path = routes.upload_sessions[sid]["session_dir"]
+    client.put(session["chunk_urls"][0], content=b"data")
+    url = f"/api/v1/code/upload/session/{sid}"
+    assert client.delete(url).json() == {"cancelled": True, "session_id": sid}
+    assert not path.exists()
+    assert sid not in routes.upload_session_locks
+    assert client.delete(url).status_code == 404
+    assert client.put(session["chunk_urls"][0], content=b"data").status_code == 404
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_explicit_graph_chat_skips_provider(client, stream):
+    with patch("app.endpoint.v1.routes.code_extraction.get_llm_manager") as manager:
+        response = client.post(
+            "/api/v1/code/chat/context",
+            json={
+                "stream": stream,
+                "message": "What calls this?",
+                "prefer_heuristic": True,
+                "selection": {
+                    "kind": "node",
+                    "node": {"name": "Checkout", "incoming": ["Cart"]},
+                },
+            },
+        )
+        manager.assert_not_called()
+        assert "Cart" in response.text
+
+
+def test_empty_chat_rejected(client):
+    assert (
+        client.post("/api/v1/code/chat/context", json={"message": "  "}).status_code
+        == 422
+    )
+
+
+def test_unknown_map_returns_404(client):
+    response = client.get("/api/v1/code/architecture", params={"task_id": "unknown"})
+    assert response.status_code == 404
+
+
+def test_repository_validation_and_token_scope(monkeypatch):
+    from app.utils.github_downloader import GitHubDownloader
+
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    monkeypatch.setenv("GIT_TOKEN", "unscoped")
+    for url in (
+        "https://github.com/acme/payments/issues",
+        "https://github.com/acme/..",
+        "http://github.com/acme/payments",
+        "https://user@github.com/acme/payments",
+    ):
+        assert not GitHubDownloader.is_github_url(url)
+    host = "https://gitlab.example.com/team/sub/project"
+    assert GitHubDownloader.is_github_url(host)
+    assert GitHubDownloader._inject_token(host) == host
+
+
+def test_chunk_completion_hands_source_to_scanner_once(client):
+    import hashlib
+
+    from app.endpoint.v1.routes import code_extraction as routes
+
+    archive = _make_zip({"main.py": "def pay(): return True\n"})
+    session = client.post(
+        "/api/v1/code/upload/start",
+        json={
+            "filename": "payment.zip",
+            "expected_size_bytes": len(archive),
+            "total_chunks": 1,
+            "expected_sha256": hashlib.sha256(archive).hexdigest(),
+        },
+    ).json()
+    sid = session["session_id"]
+    path = routes.upload_sessions[sid]["session_dir"]
+    client.put(session["chunk_urls"][0], content=archive)
+    with (
+        patch.object(routes, "_persist_extraction_run"),
+        patch.object(routes, "_save_c4_to_json"),
+        patch.dict("os.environ", {"OPENROUTER_API_KEY": "", "NEO4J_PASSWORD": ""}),
+        patch("app.services.code_extraction.c4_extractor.get_config") as config,
+    ):
+        config.return_value.neo4j.password = ""
+        response = client.post(f"/api/v1/code/upload/complete/{sid}")
+        assert response.status_code == 202
+    task_id = response.json()["task_id"]
+    result = client.get(f"/api/v1/code/scan/{task_id}/results")
+    assert result.status_code == 200
+    assert result.json()["metadata"]["repo_name"] == "upload/payment"
+    assert client.delete(f"/api/v1/code/upload/session/{sid}").status_code == 404
+    assert not path.exists()
+
+
+def test_reassembly_failure_cleans_private_chunks(client):
+    import hashlib
+
+    from app.endpoint.v1.routes import code_extraction as routes
+
+    archive = _make_zip({"main.py": "def pay(): return True\n"})
+    session = client.post(
+        "/api/v1/code/upload/start",
+        json={
+            "filename": "payment.zip",
+            "expected_size_bytes": len(archive),
+            "total_chunks": 1,
+            "expected_sha256": hashlib.sha256(archive).hexdigest(),
+        },
+    ).json()
+    sid = session["session_id"]
+    path = routes.upload_sessions[sid]["session_dir"]
+    client.put(session["chunk_urls"][0], content=archive)
+    with patch.object(routes.shutil, "copyfileobj", side_effect=OSError("internal path")):
+        response = client.post(f"/api/v1/code/upload/complete/{sid}")
+    assert response.status_code == 500
+    assert "internal path" not in response.text
+    assert sid not in routes.upload_sessions
+    assert sid not in routes.upload_session_locks
+    assert not path.exists()

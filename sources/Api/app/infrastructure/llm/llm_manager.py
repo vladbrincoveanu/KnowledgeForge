@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import os
 import pickle
 import re
 import threading
@@ -15,7 +16,6 @@ from typing import Any, Iterator, Optional
 
 import requests
 from pydantic import BaseModel
-from sentence_transformers import SentenceTransformer
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ class LLMManager:
         base_url: str = "http://localhost:1234/v1",
         default_model: str = "deepseek/deepseek-r1-0528-qwen3-8b",
         api_key: Optional[str] = None,
-        use_embeddings: bool = True,
+        use_embeddings: bool = False,
         cache_dir: Optional[str] = None,
         max_retries: int = 3,
         rate_limit_requests: int = 10,
@@ -105,11 +105,26 @@ class LLMManager:
             openai_api_key: Deprecated, use api_key with provider="openai"
             openai_base_url: Deprecated, use base_url
         """
+        if provider == "auto":
+            provider = (
+                "openrouter"
+                if os.getenv("OPENROUTER_API_KEY", "").strip()
+                else "lmstudio"
+            )
+        if provider == "openrouter":
+            # Never forward a gateway key to a custom model URL.
+            api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+            if not api_key:
+                raise RuntimeError("OpenRouter chat is not configured")
+            provider = self.PROVIDER_OPENAI
+            base_url = "https://openrouter.ai/api/v1"
+            openai_base_url = None
+            default_model = os.getenv("OPENROUTER_MODEL") or "minimax/minimax-m3"
         self.provider = provider
-        
+
         resolved_api_key = api_key or openai_api_key
         resolved_base_url = base_url
-        
+
         if provider == self.PROVIDER_LMSTUDIO:
             self.base_url = (lmstudio_url or base_url).rstrip("/")
             self.api_key = None
@@ -124,7 +139,7 @@ class LLMManager:
             logger.info(f"LLM Manager initialized with AI Factory (url: {self.base_url})")
         else:
             raise ValueError(f"Unknown LLM provider: {provider}. Use 'lmstudio', 'openai', or 'aifactory'")
-        
+
         self.default_model = default_model
         self.model_name = default_model
         self.use_embeddings = use_embeddings
@@ -159,6 +174,8 @@ class LLMManager:
         self.embedding_model = None
         if self.use_embeddings:
             try:
+                from sentence_transformers import SentenceTransformer
+
                 self.embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
                 logger.info("Sentence transformer model loaded successfully")
             except Exception as e:
@@ -281,7 +298,7 @@ Create ontology mappings in JSON format:
         except requests.exceptions.RequestException as e:
             logger.warning(f"✗ Failed to connect to {self.provider} service: {e}")
             return False
-    
+
     def _build_url(self, path: str) -> str:
         """Build provider URL that works with or without a /v1 base."""
         base = self.base_url.rstrip("/")
@@ -414,7 +431,7 @@ Create ontology mappings in JSON format:
                 self._wait_for_rate_limit()
 
                 headers = self._get_auth_headers()
-                
+
                 response = self.session.post(
                     self._build_url("/chat/completions"),
                     json=payload,
@@ -1110,22 +1127,22 @@ Common relationship types:
                 max_tokens=kwargs.get('max_tokens', 500),
                 temperature=kwargs.get('temperature', 0.3)
             )
-            
+
             if response:
                 # Try to extract JSON from response
                 json_data = self._extract_json_from_response(response)
                 if json_data:
                     return json_data
-                
+
                 # If no JSON found, return basic structure
                 return {
                     "entities": [],
                     "confidence": 0.5,
                     "raw_response": response
                 }
-            
+
             return {"entities": [], "confidence": 0.0}
-            
+
         except Exception as e:
             logger.error(f"Business entity identification failed: {e}")
             return {"entities": [], "confidence": 0.0, "error": str(e)}

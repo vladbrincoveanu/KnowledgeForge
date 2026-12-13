@@ -18,10 +18,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
+from app.infrastructure.graph.neo4j_client import Neo4jClient
 from app.services.c4.graph_writer import GraphWriter
 from app.services.c4.graphify_c4_extractor import GraphifyC4Extractor
-from app.infrastructure.graph.neo4j_client import Neo4jClient
-from app.domain.exceptions import GraphDatabaseError
 from utils.config import get_config
 
 logger = logging.getLogger(__name__)
@@ -123,14 +122,19 @@ class C4ArchitectureExtractor:
         logger.info(f"Level 3 (Components): {len(c4_architecture.get('components', []))} components")
         logger.info(f"  [{extraction_ms:.0f}ms total]")
 
-        # Write to Neo4j (extraction fails if Neo4j unavailable)
+        # Local JSON-only mode. Configured graph stores must still acknowledge writes.
+        if not get_config().neo4j.password:
+            c4_architecture["metadata"]["graph_storage"] = "disabled"
+            return c4_architecture
+
+        client = Neo4jClient.from_config()
         try:
             repo_ns = _derive_repo_ns(repo_url or str(self.repo_path))
-            graph_writer = GraphWriter(Neo4jClient.from_config(), repo_ns=repo_ns)
+            graph_writer = GraphWriter(client, repo_ns=repo_ns)
             graph_writer.write(task_id, c4_architecture)
-        except GraphDatabaseError as e:
-            logger.error(f"Neo4j write failed for extraction {task_id}: {e}")
-            raise
+            c4_architecture["metadata"]["graph_storage"] = "neo4j"
+        finally:
+            client.close()
 
         return c4_architecture
 
@@ -145,7 +149,6 @@ class C4ArchitectureExtractor:
 def main():
     """Test C4 extractor."""
     import sys
-    import os
 
     def find_repo_root(start: Path) -> Path:
         for parent in [start] + list(start.parents):

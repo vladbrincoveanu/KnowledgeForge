@@ -127,7 +127,7 @@ def _scan_iac_repo(repo_path: Path) -> dict[str, Any]:
 
     for path in sorted(repo_path.rglob("*")):
         # Skip hidden dirs and virtual envs
-        parts = path.parts
+        parts = path.relative_to(repo_path).parts
         if any(p.startswith(".") or p in (".venv", "venv", "node_modules", "vendor") for p in parts):
             continue
 
@@ -248,11 +248,12 @@ def is_iac_repo(repo_path: Path) -> bool:
     """Return True when repo has negligible source code but meaningful IaC content."""
     code_count = 0
     iac_count = 0
+    has_compose = False
 
     for path in repo_path.rglob("*"):
         if not path.is_file():
             continue
-        parts = path.parts
+        parts = path.relative_to(repo_path).parts
         if any(p.startswith(".") or p in (".venv", "venv", "node_modules", "__pycache__") for p in parts):
             continue
         ext = path.suffix.lower()
@@ -260,6 +261,17 @@ def is_iac_repo(repo_path: Path) -> bool:
             code_count += 1
         if ext in _IAC_EXTENSIONS or path.name in _IAC_FILENAMES:
             iac_count += 1
+        if (
+            path.name.lower()
+            in {
+                "docker-compose.yml",
+                "docker-compose.yaml",
+                "compose.yml",
+                "compose.yaml",
+            }
+            and path.parent == repo_path
+        ):
+            has_compose = True
 
     logger.info("IaC repo check: code=%d iac=%d", code_count, iac_count)
-    return code_count < 10 and iac_count >= 3
+    return (code_count == 0 and has_compose) or (code_count < 10 and iac_count >= 3)

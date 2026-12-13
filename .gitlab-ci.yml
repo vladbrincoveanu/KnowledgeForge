@@ -1,0 +1,6 @@
+include:
+  - local: .gitlab/knowledgeforge-review.yml
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'

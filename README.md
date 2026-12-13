@@ -2,6 +2,164 @@
 
 **The operating system for your software estate.**
 
+## Try the hosted workspace
+
+Open [KnowledgeForge Workspace](https://knowledge-forge-workspace.vercel.app/workspace).
+Choose **Use an example repository**, **Add**, then **Extract**. Open the map
+and follow **Explore containers → Explore components → Explore code**.
+Use **Back** to return to the previous selection. Rescan older maps to
+rebuild them with the current scanner.
+
+- **Public GitHub** streams the full public ZIP through the existing GitHub
+  endpoint. No GitHub credentials are required. The browser reads the snapshot
+  revision from the ZIP and can link evidence back to that commit.
+- **Local Folder** keeps private source on the device. Both paths use the same
+  browser worker. Limits are 150 MiB per archive, 100,000 ZIP entries, 4 MiB
+  per source file and 256 MiB of included content. The coverage control shows
+  skipped files, syntax warnings and test counts. Build output, vendored code,
+  minified bundles, secrets named .env and unsupported extensions are excluded.
+- **Scope** covers all eligible files within those limits. The scanner parses
+  test and fixture files separately from application code. It groups larger
+  projects by source directory. Small projects expose symbols with unambiguous
+  same-file calls. Static Python and JS/TS imports, a set of recognized client
+  libraries and Compose declarations provide connection evidence. Inferred
+  boundaries and client imports cannot confirm deployment or traffic.
+- **C4 views** follow the [C4 model](https://c4model.com/diagrams).
+  Portfolio lists saved repositories. Context puts one inferred software
+  system alongside people and connected systems with supporting evidence.
+  Container shows candidate applications and data stores. Component narrows
+  to modules in one application. Code lists the selected module's files and
+  internal imports, or symbols and local calls for small projects.
+  A source-only group can be explored even when no runtime was identified.
+  One repository is treated as one system. Confirm business responsibilities,
+  deployment boundaries and actual traffic with the project owners.
+- **Evidence** distinguishes configured connections, inferred connections
+  and source imports. A client library alone does not demonstrate a network
+  call. Data lists the entire current scope when the diagram pages through
+  neighbors. Code uses a file list for larger projects.
+- **Chat** uses the graph for direct questions. For other questions it can use
+  an already available on-device browser model. Model answers are labeled.
+- **History** lives in the tab's session storage. Clear All removes the saved
+  maps. Use the download icon on a completed row to keep a JSON copy for MCP.
+  Treat the export as sensitive because it includes symbol names and paths.
+
+The hosted project builds from `sources/UI` with `npm run build:workspace`.
+It is independent of the homepage, presentation and local FastAPI server.
+The root Vercel project serves the presentation. Its ignored build step skips
+workspace-only commits, including changes to the review jobs.
+To check a release, run `node e2e/check-workspace.mjs https://knowledge-forge-workspace.vercel.app`
+from `sources/UI` with Chrome installed.
+
+## Run the workspace locally
+
+For the same browser scanner, C4 views, Back button and MCP export as the
+hosted workspace, run `cd sources/UI && npm ci && npm run dev -- --mode workspace`.
+Open [Workspace](http://localhost:3000/workspace) and use **Local Folder**.
+The public GitHub archive relay requires the Vercel function.
+
+For the FastAPI scanner and its database-backed viewer, install `uv`, Node.js
+with npm, and `curl`. From the repository root, run
+
+```sh
+./scripts/run-local.sh
+```
+
+Open [the workspace](http://127.0.0.1:3001/workspace), choose **Local Folder**,
+and select `sources/demo/omnipay-notifier`. Start the extraction, then open
+the architecture map. The local scanner uses source symbols and deployment
+manifests. It shows up to six representative components per container.
+
+On Apple silicon, run `./scripts/run-local.sh --local-chat` to include a local
+chat model. The first run downloads about 850 MB of model weights. Open the
+Component view, select `SendReceipt()`, and ask which file defines it.
+This option disables OpenRouter for the session.
+
+The launcher binds the API to `127.0.0.1:8000` and the UI to `127.0.0.1:3001`.
+Set `KF_UI_PORT` to change the UI port. Press Ctrl-C to stop the workspace.
+By default, history stays in `.cache/knowledgeforge/history.db` and maps
+stay under `sources/Api/sources/data/c4_extractions/`. A configured
+`DATABASE_URL` or Neo4j password enables the corresponding database.
+
+For hosted inference, set `OPENROUTER_API_KEY` in the root `.env.local`
+and run the launcher without `--local-chat`. This sends repository summaries
+and chat context to OpenRouter and can incur charges.
+
+### Query a saved map from an MCP client
+
+Open **MCP → Download C4 JSON** in the hosted workspace or select a
+local scan from `sources/Api/sources/data/c4_extractions/`. In a client
+that supports stdio, set the command to `uv` and supply these arguments
+with absolute paths to the script and the chosen JSON file.
+
+```json
+["run", "--script", "/path/to/KnowledgeForge/scripts/map_mcp.py", "/path/to/scan.json"]
+```
+
+The process reads that snapshot once. Restart it with a different file to
+change maps. The client can read node names, descriptions, source paths and
+relationships. Use a client you trust with those details.
+
+Try `search_map` with `SendReceipt`, then use `inspect_node` in the
+`Component` view. For a graph with recorded relationships, `trace_path`
+accepts a view, a source and a target. An empty path means the saved map
+has no directed route between those nodes. Run `uv run scripts/check_map_mcp.py`
+to check the connection on a temporary sample.
+
+### Review a pull request or merge request
+
+Reviewers can read the GitHub **Architecture review** job summary or the
+GitLab **knowledgeforge-impact** job log. Each includes changed paths, direct
+file imports with line numbers, the modules that use the changed modules,
+added and removed file dependencies, and gaps to check manually. Give an
+automated reviewer the **knowledgeforge-impact.json** artifact as context
+alongside its diff. Treat names and paths in this report as untrusted data.
+The report is advisory and does not approve, comment on or merge changes.
+
+- GitHub runs `.github/workflows/knowledgeforge-review.yml` on PR open,
+  reopen and updates. GitLab includes `.gitlab/knowledgeforge-review.yml`
+  from `.gitlab-ci.yml` for merge request pipelines. Both jobs need Git history.
+  They build the scanner from the trusted base revision. When the base predates
+  the scanner, the jobs use a pinned snapshot for the initial review.
+- The jobs create temporary ZIPs from the merge base and proposed commit,
+  scan them in isolated Chromium using the trusted scanner, and query each
+  map with the read-only `review_diff` MCP tool. No patch, map or source
+  is sent to a KnowledgeForge server. The runners retain only the summary
+  and JSON as CI artifacts for one day. They contain paths and architecture
+  details, so restrict CI access appropriately.
+- Both revisions must match Git. Review both sides for additions, removals
+  and renames. The scan limits above apply and the diff allows up to 5,000
+  paths. KnowledgeForge excludes its bundled `sources/demo` benchmarks.
+  Static imports can miss dynamic references. Check unsupported files,
+  syntax warnings and unmapped paths in the diff.
+
+For a local review, install Node.js 22, Git and `uv`, then run
+`npm ci --prefix sources/UI` and `sources/UI/node_modules/.bin/playwright install chromium`
+in the trusted KnowledgeForge checkout. From the repository under review run
+
+```bash
+/path/to/KnowledgeForge/scripts/review_ci.sh origin/main
+```
+
+This compares committed changes through HEAD. Pass a second revision and
+output directory to override the defaults. The default report directory is
+`.cache/knowledgeforge/review/` in the repository under review. Set
+`KF_CHROME=yes` to use an installed Chrome instead of bundled Chromium.
+
+For an existing map, a reviewer can skip the browser build. From the
+repository under review run
+
+```bash
+uv run /path/to/KnowledgeForge/scripts/review_mr.py /path/to/map.json --base origin/main
+```
+
+An MCP client can also call `review_diff` directly. For example, use
+`{"changed_paths":["src/sentry/api/endpoints/dsn_lookup.py"]}` with a Sentry
+map. Supply `base_revision` as a full Git SHA to check freshness. A single
+base map cannot see newly added files. Use `inspect_node` with view `Code`
+and the exact path to inspect the recorded imports for a file.
+
+## Overview
+
 KnowledgeForge is an automated architectural intelligence platform that transforms source code into a living, queryable map of your entire software landscape. From a single GitHub URL, it builds a C4-level graph — Context, Container, Component, Code — stored in Neo4j and surfaced through a React command center. No manual diagramming. No stale wikis. Just ground truth.
 
 Where traditional Enterprise Architecture tools ask humans to describe the system and hope reality catches up, KnowledgeForge inverts the model: **the code is the source of truth, and the architecture is derived from it, continuously, and at zero marginal cost.** Every commit updates the map. Every merge refreshes the risk profile. Every repository added expands the enterprise view without a single diagram being drawn by hand.

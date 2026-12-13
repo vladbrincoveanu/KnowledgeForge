@@ -1,26 +1,21 @@
-"""Graphify + OpenRouter C4 extraction pipeline.
-
-Replaces the legacy ContextManager / ContainerManager / ComponentExtractor
-triple.  The pipeline is:
-
-  1. Run Graphify (Tree-sitter AST pass only) → graph.json
-  2. Summarise graph.json into a compact LLM-friendly JSON blob
-  3. Call minimax/minimax-m3 via OpenRouter → full C4 JSON
-  4. Validate & map to the exact shape GraphWriter.write() expects
-
-No changes are needed to GraphWriter, the routes, or Neo4j schema.
-"""
+"""Build C4 maps from local source or infrastructure, with optional OpenRouter inference."""
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
 from app.domain.exceptions import ExtractionError
 from app.services.c4.git_signals import collect_git_signals
+from app.services.c4.graphify_llm import (
+    build_c4_prompt,
+    build_iac_prompt,
+    call_openrouter,
+)
 from app.services.c4.graphify_runner import run_graphify
 from app.services.c4.graphify_summarizer import summarize_graph
-from app.services.c4.graphify_llm import build_c4_prompt, build_iac_prompt, call_openrouter
 from app.services.c4.iac_extractor import is_iac_repo, summarize_iac
+from app.services.c4.static_map import from_graph, from_infrastructure
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +44,7 @@ _MAX_COMPONENTS_PER_CONTAINER = 6
 
 
 class GraphifyC4Extractor:
-    """Extract C4 levels (Context, Container, Component) via Graphify + OpenRouter LLM.
+    """Extract Context, Container and Component views from repository evidence.
 
     Args:
         repo_path: Absolute path to the cloned repository.
@@ -61,8 +56,8 @@ class GraphifyC4Extractor:
     def extract(self) -> dict[str, Any]:
         """Run the full extraction pipeline, with IaC fallback for config-only repos.
 
-        Pipeline A (source code): Graphify AST → graph summary → OpenRouter C4
-        Pipeline B (IaC/GitOps):  IaC scan → IaC summary → OpenRouter C4
+        Use local symbols and manifests by default. When an OpenRouter key is
+        present, send a summary to the configured model for C4 inference.
 
         Returns:
             Dict matching the GraphWriter.write() c4_data contract.
@@ -94,6 +89,13 @@ class GraphifyC4Extractor:
             len(graph.get("links", graph.get("edges", []))),
         )
 
+        if not os.getenv("OPENROUTER_API_KEY", "").strip():
+            structural = from_graph(
+                self.repo_path, graph, _MAX_COMPONENTS_PER_CONTAINER
+            )
+            self._stamp_git_signals(structural)
+            return structural
+
         logger.info("Step 2/3: Summarising graph for LLM…")
         summary = summarize_graph(graph, repo_path=self.repo_path)
 
@@ -117,6 +119,10 @@ class GraphifyC4Extractor:
         """IaC extraction pipeline: scan repo → build summary → OpenRouter C4."""
         logger.info("Step 1/2: Scanning IaC repo…")
         iac_summary = summarize_iac(self.repo_path)
+        if not os.getenv("OPENROUTER_API_KEY", "").strip():
+            structural = from_infrastructure(self.repo_path, iac_summary)
+            self._stamp_git_signals(structural)
+            return structural
         logger.info("IaC summary: %d chars", len(iac_summary))
 
         logger.info("Step 2/2: Calling OpenRouter for C4 inference (IaC prompt)…")

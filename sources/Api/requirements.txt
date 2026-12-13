@@ -12,7 +12,8 @@ requests>=2.31.0
 # Databases / graph
 neo4j>=5.13.0
 psycopg2-binary>=2.9.9
-sqlalchemy>=2.0.23
+# SQLAlchemy 2.1 switches postgresql:// to psycopg 3. This app uses psycopg2.
+sqlalchemy>=2.0.23,<2.1
 networkx>=3.2.0
 igraph>=0.10.0
 leidenalg>=0.10.0
@@ -42,6 +43,7 @@ python-dateutil>=2.8.0
 python-dotenv>=1.0.0
 
 # Code extraction & IaC
+graphifyy==0.8.39
 PyYAML>=6.0.1
 tomli>=2.0.1  # Parse TOML manifests (pyproject.toml, Cargo.toml, etc.)
 tree-sitter>=0.23.0,<0.26

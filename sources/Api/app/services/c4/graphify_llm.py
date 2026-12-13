@@ -220,14 +220,14 @@ def call_openrouter(prompt: str) -> dict[str, Any]:
     except ImportError as exc:
         raise LLMConnectionError("openai package is required for OpenRouter calls") from exc
 
-    api_key = os.environ.get("OPENROUTER_API_KEY", "")
+    api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not api_key:
         raise LLMConnectionError("OPENROUTER_API_KEY is not set")
 
-    model = os.environ.get("OPENROUTER_MODEL", _DEFAULT_MODEL)
+    model = os.environ.get("OPENROUTER_MODEL") or _DEFAULT_MODEL
     logger.info("Calling OpenRouter model=%s prompt_chars=%d", model, len(prompt))
 
-    client = OpenAI(base_url=_OPENROUTER_BASE_URL, api_key=api_key)
+    client = OpenAI(base_url=_OPENROUTER_BASE_URL, api_key=api_key, timeout=90.0)
 
     raw = ""
     for attempt in range(1, 4):  # up to 3 attempts
@@ -239,7 +239,7 @@ def call_openrouter(prompt: str) -> dict[str, Any]:
                 max_tokens=8192,
             )
         except Exception as exc:
-            raise LLMConnectionError(f"OpenRouter request failed: {exc}") from exc
+            raise LLMConnectionError("OpenRouter request failed") from exc
 
         msg = response.choices[0].message
         # minimax-m3 is a reasoning model: on some calls content is null
@@ -257,12 +257,17 @@ def call_openrouter(prompt: str) -> dict[str, Any]:
         # Strip markdown fences if the model wraps the JSON
         stripped = raw.strip()
         if stripped.startswith("```"):
-            stripped = stripped.split("```", 2)[-1] if stripped.count("```") >= 2 else stripped
-            stripped = stripped.lstrip("json").lstrip("\n").rsplit("```", 1)[0].strip()
+            stripped = stripped[3:].strip()
+            if stripped[:4].lower() == "json":
+                stripped = stripped[4:].lstrip()
 
         try:
             # raw_decode stops at the first complete JSON object, ignoring trailing text
             obj, _ = json.JSONDecoder().raw_decode(stripped)
+            if not isinstance(obj, dict) or not isinstance(
+                obj.get("system_context"), dict
+            ):
+                raise LLMResponseError("The model did not return a C4 system context")
             return obj
         except json.JSONDecodeError as exc:
             logger.warning(
@@ -271,4 +276,4 @@ def call_openrouter(prompt: str) -> dict[str, Any]:
             if attempt < 3:
                 time.sleep(5)
 
-    raise LLMResponseError(f"OpenRouter returned invalid JSON after 3 attempts\nRaw: {raw[:500]}")
+    raise LLMResponseError("OpenRouter returned invalid JSON after 3 attempts")

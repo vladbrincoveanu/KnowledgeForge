@@ -1,5 +1,6 @@
 """Code extraction endpoints for repository scanning."""
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -9,23 +10,29 @@ import shutil
 import tempfile
 import uuid
 import zipfile
-import asyncio
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
-from sqlalchemy import create_engine, desc
-from sqlalchemy.orm import sessionmaker
-
+from app.domain.exceptions import GitCommandError
 from app.domain.models import ExtractionRunModel
-from app.infrastructure.llm.llm_manager import LLMManager
+from app.endpoint.v1.dependencies import get_llm_manager
 from app.services.code_extraction.c4_extractor import C4ArchitectureExtractor
 from app.utils.github_downloader import GitHubDownloader
-from app.endpoint.v1.dependencies import get_llm_manager
 from app.utils.security import safe_extract_zip, validate_local_repo_path
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import create_engine, desc
+from sqlalchemy.orm import sessionmaker
 
 logger = logging.getLogger(__name__)
 
@@ -66,14 +73,19 @@ _ExtractionSession = sessionmaker(bind=_extraction_engine)
 
 def _derive_repo_name(task: dict) -> str:
     """Derive a human-readable repo name from a task dict."""
-    url = task.get("github_url", "")
-    if url:
-        m = re.search(r"github\.com/([^/?#]+/[^/?#.]+)", url)
-        if m:
-            return m.group(1).rstrip("/")
-    path = task.get("repo_path", "")
-    if path:
-        return f"upload/{Path(path).name}"
+    if url := task.get("github_url"):
+        return (
+            url.split("://", 1)[-1].partition("/")[2].rstrip("/").removesuffix(".git")
+        )
+    if path := task.get("repo_path"):
+        name = Path(path).name
+        if name == "extracted":
+            metadata = task.get("c4_architecture", {}).get("metadata", {})
+            name = metadata.get("repo_name")
+            if not name or name == "Uploaded project":
+                name = task.get("archive_name") or "Uploaded project"
+            name = name.removeprefix("upload/")
+        return f"upload/{name[:200]}"
     return "unknown"
 
 
@@ -104,7 +116,7 @@ upload_session_locks: dict[str, asyncio.Lock] = {}
 
 
 class UploadStartRequest(BaseModel):
-    filename: str = Field(..., min_length=1, max_length=255)
+    filename: str = Field(..., min_length=5, max_length=255, pattern=r"(?i)\.zip$")
     total_chunks: int = Field(..., ge=1, le=30)
     expected_size_bytes: int = Field(..., ge=1, le=6 * 1024 * 1024 * 1024)
     expected_sha256: str = Field(
@@ -152,23 +164,37 @@ class UploadErrorResponse(BaseModel):
 
 
 def _cleanup_upload_session(session_id: str) -> None:
-    """Delete chunk directory and remove session from upload_sessions."""
-    session = upload_sessions.get(session_id)
-    if session and session.get("chunk_dir"):
-        try:
-            shutil.rmtree(session["chunk_dir"])
-        except (OSError, RuntimeError) as e:
-            logger.warning(f"Failed to cleanup chunk directory for session {session_id}: {e}")
-    upload_sessions.pop(session_id, None)
+    """Remove only the server-created directory belonging to this upload."""
+    session = upload_sessions.pop(session_id, None)
     upload_session_locks.pop(session_id, None)
+    if session:
+        shutil.rmtree(session["session_dir"], ignore_errors=True)
+
+
+@router.delete("/upload/session/{session_id}", response_model=UploadCancelResponse)
+async def upload_cancel(session_id: str) -> UploadCancelResponse:
+    """Stop a pending upload and discard its chunks."""
+    lock = upload_session_locks.get(session_id)
+    if lock is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    async with lock:
+        if session_id not in upload_sessions:
+            raise HTTPException(status_code=404, detail="Session not found")
+        _cleanup_upload_session(session_id)
+    return UploadCancelResponse(session_id=session_id, cancelled=True)
 
 
 MAX_CHUNK_BYTES = 200 * 1024 * 1024  # 200 MB
 
 
 async def _read_chunk_body(request: Request) -> bytes:
-    """Read entire request body as bytes for chunk uploads."""
-    return await request.body()
+    """Stop reading as soon as the chunk exceeds the supported size."""
+    data = bytearray()
+    async for part in request.stream():
+        if len(data) + len(part) > MAX_CHUNK_BYTES:
+            raise HTTPException(status_code=413, detail="Chunk too large")
+        data.extend(part)
+    return bytes(data)
 
 
 @router.post(
@@ -184,11 +210,15 @@ async def _read_chunk_body(request: Request) -> bytes:
 )
 async def upload_start(request: UploadStartRequest):
     session_id = str(uuid.uuid4())
-    api_root = Path(__file__).resolve().parents[4]
-    sessions_dir = api_root / "sources" / "data" / "sessions"
-    sessions_dir.mkdir(parents=True, exist_ok=True)
-    session_dir = sessions_dir / session_id
-    session_dir.mkdir(parents=True, exist_ok=True)
+    # Keep archives outside the app checkout, where gitignore rules can hide
+    # their contents from the source parser. mkdtemp creates a private directory.
+    for sid, pending in list(upload_sessions.items()):
+        if (
+            pending["expires_at"] < datetime.now()
+            and not upload_session_locks[sid].locked()
+        ):
+            _cleanup_upload_session(sid)
+    session_dir = Path(tempfile.mkdtemp(prefix="kf_upload_"))
     chunk_dir = session_dir / "chunks"
     chunk_dir.mkdir(parents=True, exist_ok=True)
     expires_at = datetime.now() + timedelta(hours=1)
@@ -253,6 +283,8 @@ async def upload_chunk(
         raise HTTPException(status_code=404, detail="Session not found")
 
     async with lock:
+        if upload_sessions.get(session_id) is not session:
+            raise HTTPException(status_code=404, detail="Session not found")
         if datetime.now() > session["expires_at"]:
             _cleanup_upload_session(session_id)
             raise HTTPException(status_code=410, detail="Session expired")
@@ -273,12 +305,17 @@ async def upload_chunk(
         chunk_bytes = await _read_chunk_body(request)
         chunk_size = len(chunk_bytes)
 
-        if chunk_size > MAX_CHUNK_BYTES:
+        if (
+            sum(session["received_chunks"].values()) + chunk_size
+            > session["expected_size_bytes"]
+        ):
             raise HTTPException(
                 status_code=413,
-                detail=f"Chunk size {chunk_size} exceeds limit {MAX_CHUNK_BYTES}",
+                detail="Upload exceeds declared size",
             )
 
+        if upload_sessions.get(session_id) is not session:
+            raise HTTPException(status_code=404, detail="Session not found")
         chunk_path = session["chunk_dir"] / f"chunk_{chunk_number:06d}"
         with open(chunk_path, "wb") as f:
             f.write(chunk_bytes)
@@ -319,6 +356,9 @@ async def upload_complete(
         _cleanup_upload_session(session_id)
         raise HTTPException(status_code=410, detail="Session expired")
 
+    if upload_session_locks[session_id].locked():
+        raise HTTPException(status_code=409, detail="Upload in progress")
+
     received = set(session["received_chunks"].keys())
     expected = set(range(session["total_chunks"]))
     missing = expected - received
@@ -345,55 +385,52 @@ async def upload_complete(
             },
         )
 
-    reassembled_path = session["session_dir"] / "archive.zip"
-    with open(reassembled_path, "wb") as out_f:
-        for i in range(session["total_chunks"]):
-            chunk_path = session["chunk_dir"] / f"chunk_{i:06d}"
-            with open(chunk_path, "rb") as in_f:
-                out_f.write(in_f.read())
+    temp_dir = session["session_dir"]
+    try:
+        reassembled_path = session["session_dir"] / "archive.zip"
+        with open(reassembled_path, "wb") as out_f:
+            for i in range(session["total_chunks"]):
+                chunk_path = session["chunk_dir"] / f"chunk_{i:06d}"
+                with open(chunk_path, "rb") as in_f:
+                    shutil.copyfileobj(in_f, out_f)
 
-    sha256_hash = hashlib.sha256()
-    with open(reassembled_path, "rb") as f:
-        for chunk in iter(lambda: f.read(8192 * 1024), b""):
-            sha256_hash.update(chunk)
-    computed_hash = sha256_hash.hexdigest()
+        sha256_hash = hashlib.sha256()
+        with open(reassembled_path, "rb") as f:
+            for chunk in iter(lambda: f.read(8192 * 1024), b""):
+                sha256_hash.update(chunk)
+        computed_hash = sha256_hash.hexdigest()
 
-    if computed_hash != session["expected_sha256"]:
-        session["status"] = "failed"
+        if computed_hash != session["expected_sha256"]:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "sha256 mismatch",
+                    "expected": session["expected_sha256"],
+                    "computed": computed_hash,
+                },
+            )
+
+        repo_path = _unpack_repository(reassembled_path, temp_dir)
+    except HTTPException:
+        _cleanup_upload_session(session_id)
+        raise
+    except OSError:
+        _cleanup_upload_session(session_id)
         raise HTTPException(
-            status_code=400,
-            detail={
-                "error": "sha256 mismatch",
-                "expected": session["expected_sha256"],
-                "computed": computed_hash,
-            },
-        )
+            status_code=500, detail="Unable to prepare the archive. Please retry."
+        ) from None
 
     task_id = str(uuid.uuid4())
-    temp_dir = session["session_dir"] / "extraction"
-    temp_dir.mkdir(parents=True, exist_ok=True)
-    extract_dir = temp_dir / "extracted"
-    extract_dir.mkdir()
-
-    try:
-        safe_extract_zip(reassembled_path, extract_dir)
-    except ValueError as exc:
-        try:
-            os.remove(reassembled_path)
-        except OSError:
-            pass
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    subdirs = list(extract_dir.iterdir())
-    repo_path = extract_dir
-    if len(subdirs) == 1 and subdirs[0].is_dir():
-        repo_path = subdirs[0]
+    # Transfer ownership to the scan. A late cancellation must never delete its files.
+    upload_sessions.pop(session_id, None)
+    upload_session_locks.pop(session_id, None)
 
     scan_tasks[task_id] = {
         "task_id": task_id,
         "status": "pending",
         "progress": 0.0,
         "message": "Chunked upload complete, scan queued",
+        "archive_name": _archive_name(session["filename"]),
         "created_at": datetime.now(),
         "repo_path": str(repo_path),
         "temp_dir": str(temp_dir),
@@ -581,7 +618,7 @@ class GitHubScanRequest(BaseModel):
         description=(
             "Personal access token for private repositories. "
             "Supports GitHub PAT, GitLab PAT, and Bitbucket app-password (user:password). "
-            "Falls back to GITHUB_TOKEN / GITLAB_TOKEN / BITBUCKET_TOKEN / GIT_TOKEN env vars."
+            "Falls back to GITHUB_TOKEN / GITLAB_TOKEN / BITBUCKET_TOKEN env vars for the matching host."
         ),
     )
     full_history: bool = Field(
@@ -645,8 +682,7 @@ class NodeDescribeRequest(BaseModel):
     container_meta: Optional[dict[str, Any]] = Field(default=None, alias="containerMeta")
     file: Optional[str] = None
 
-    class Config:
-        allow_population_by_field_name = True
+    model_config = ConfigDict(validate_by_name=True)
 
 
 class EdgeDescribeRequest(BaseModel):
@@ -658,8 +694,7 @@ class EdgeDescribeRequest(BaseModel):
     relationship_type: Optional[str] = Field(default=None, alias="relationshipType")
     protocol: Optional[str] = None
 
-    class Config:
-        allow_population_by_field_name = True
+    model_config = ConfigDict(validate_by_name=True)
 
 
 class ArchitectureChatMessage(BaseModel):
@@ -672,7 +707,15 @@ class ArchitectureChatMessage(BaseModel):
 class ArchitectureChatRequest(BaseModel):
     """Request model for architecture-aware chat."""
 
-    message: str = Field(..., description="Latest user message for the chat.")
+    message: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Enter a question about the map.")
+        return value.strip()
+
     history: list[ArchitectureChatMessage] = Field(
         default_factory=list,
         description="Recent chat history, oldest to newest.",
@@ -695,8 +738,7 @@ class ArchitectureChatRequest(BaseModel):
         description="Return newline-delimited JSON deltas instead of a single message.",
     )
 
-    class Config:
-        allow_population_by_field_name = True
+    model_config = ConfigDict(validate_by_name=True)
 
 
 def _build_node_prompt(payload: NodeDescribeRequest) -> str:
@@ -810,6 +852,20 @@ def _build_architecture_chat_fallback(payload: ArchitectureChatRequest) -> str:
             or attrs.get("description")
             or attrs.get("purpose")
         )
+        for pattern, key, label in (
+            (
+                r"who calls|what calls|called by|depends on (it|this)|used by|upstream",
+                "incoming",
+                "is used by",
+            ),
+            (r"calls?\b|depend|downstream|uses?\b", "outgoing", "depends on"),
+        ):
+            if isinstance(node.get(key), list) and re.search(pattern, message_lower):
+                names = node[key]
+                if not names:
+                    return f"The map records no {key} connections for {node_name}."
+                return f"{node_name} {label} {', '.join(map(str, names))}."
+
         alternatives = attrs.get("provider_alternatives") or []
 
         if alternatives and any(
@@ -869,9 +925,9 @@ def _stream_architecture_chat_response(
 ) -> Iterator[str]:
     """Stream architecture chat as newline-delimited JSON chunks."""
     prompt = _build_architecture_chat_prompt(payload)
-    llm_manager = get_llm_manager()
+    llm_manager = None if payload.prefer_heuristic else get_llm_manager()
 
-    if llm_manager and not payload.prefer_heuristic:
+    if llm_manager:
         try:
             received_llm_delta = False
             for delta in llm_manager.stream_text(
@@ -893,7 +949,12 @@ def _stream_architecture_chat_response(
                 ) + "\n"
                 return
         except Exception as exc:  # pragma: no cover - defensive fallback
-            logger.warning("Architecture chat streaming failed: %s", exc)
+            logger.warning("Architecture chat streaming failed: %s", type(exc).__name__)
+            if received_llm_delta:
+                yield json.dumps(
+                    {"type": "error", "message": "Answer interrupted. Please retry."}
+                ) + "\n"
+                return
 
     fallback_message = _build_architecture_chat_fallback(payload)
     for delta in _iter_text_deltas(fallback_message):
@@ -907,6 +968,26 @@ def _stream_architecture_chat_response(
     ) + "\n"
 
 
+def _archive_name(filename: str) -> str:
+    name = Path(filename.replace("\\", "/")).stem
+    return re.sub(r"[^A-Za-z0-9._ -]", "", name).strip(" .")[:150] or "Uploaded project"
+
+
+def _unpack_repository(archive: Path, temp_dir: Path) -> Path:
+    root = temp_dir / "extracted"
+    root.mkdir()
+    try:
+        safe_extract_zip(archive, root)
+    except (ValueError, zipfile.BadZipFile, RuntimeError) as exc:
+        raise HTTPException(
+            status_code=400, detail="Invalid or unsafe ZIP archive"
+        ) from exc
+    entries = list(root.iterdir())
+    if not entries:
+        raise HTTPException(status_code=400, detail="Archive is empty")
+    return entries[0] if len(entries) == 1 and entries[0].is_dir() else root
+
+
 @router.post(
     "/upload-repo",
     response_model=ScanResponse,
@@ -914,7 +995,7 @@ def _stream_architecture_chat_response(
     summary="Upload a repository ZIP for C4 extraction",
     description=(
         "Upload a ZIP archive and start an asynchronous C4 architecture extraction.\n\n"
-        "**Security:** rejects path-traversal entries, symlinks, and ZIP bombs (>500 MB).\n\n"
+        "**Security:** rejects path-traversal entries, symlinks, and compressed ZIPs over 500 MB.\n\n"
         "Poll `GET /api/v1/code/scan/{task_id}` for progress, "
         "then `GET /api/v1/code/architecture` for results."
     ),
@@ -925,69 +1006,43 @@ def _stream_architecture_chat_response(
     },
 )
 async def upload_repository(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(..., description="ZIP archive of the repository to scan"),
-    background_tasks: BackgroundTasks = BackgroundTasks(),
-):
-    """Upload a repository ZIP archive and start C4 extraction (async — returns task_id immediately)."""
-    if not file.filename or not file.filename.endswith('.zip'):
+) -> ScanResponse:
+    """Queue a validated archive. Only the scan owns the temporary directory."""
+    if not file.filename or not file.filename.lower().endswith(".zip"):
         raise HTTPException(status_code=400, detail="Only ZIP files are supported")
 
+    task_id = str(uuid.uuid4())
+    temp_dir = Path(tempfile.mkdtemp(prefix=f"repo_{task_id}_"))
     try:
-        # Create task
-        task_id = str(uuid.uuid4())
-
-        # Save uploaded file using a safe, server-generated filename
-        temp_dir = Path(tempfile.mkdtemp(prefix=f"repo_{task_id}_"))
-        zip_path = temp_dir / f"{task_id}.zip"
-
-        with open(zip_path, 'wb') as f:
-            content = await file.read()
-            f.write(content)
-
-        # Extract ZIP safely (rejects path traversal, symlinks, zip bombs)
-        extract_dir = temp_dir / 'extracted'
-        extract_dir.mkdir()
-
-        try:
-            safe_extract_zip(zip_path, extract_dir)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        
-        # Find repository root (handle nested directories)
-        repo_path = extract_dir
-        subdirs = list(extract_dir.iterdir())
-        if len(subdirs) == 1 and subdirs[0].is_dir():
-            repo_path = subdirs[0]
-        
-        # Initialize task
+        zip_path = temp_dir / "archive.zip"
+        with zip_path.open("wb") as target:
+            while chunk := await file.read(1024 * 1024):
+                if target.tell() + len(chunk) > 500 * 1024 * 1024:
+                    raise HTTPException(status_code=413, detail="ZIP exceeds 500 MB")
+                target.write(chunk)
+        repo_path = await asyncio.to_thread(_unpack_repository, zip_path, temp_dir)
         scan_tasks[task_id] = {
-            'task_id': task_id,
-            'status': 'pending',
-            'progress': 0.0,
-            'message': 'Repository uploaded, scan queued',
-            'created_at': datetime.now(),
-            'repo_path': str(repo_path),
-            'temp_dir': str(temp_dir),
-            'errors': [],
+            "task_id": task_id,
+            "status": "pending",
+            "progress": 0.0,
+            "message": "Repository uploaded, scan queued",
+            "created_at": datetime.now(),
+            "repo_path": str(repo_path),
+            "archive_name": _archive_name(file.filename),
+            "temp_dir": str(temp_dir),
+            "errors": [],
         }
-        
-        # Start background scan with C4 Model
-        background_tasks.add_task(
-            run_c4_extraction,
-            task_id,
-            repo_path,
-        )
-        
-        return ScanResponse(
-            task_id=task_id,
-            status='pending',
-            message='Repository uploaded and scan queued',
-            created_at=datetime.now(),
-        )
-    
-    except Exception as e:
-        logger.error(f"Failed to upload repository: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to upload repository: {str(e)}")
+        background_tasks.add_task(run_c4_extraction, task_id, repo_path)
+        return ScanResponse(**scan_tasks[task_id])
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500, detail="Could not process this archive"
+        ) from exc
+    finally:
+        if task_id not in scan_tasks:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 @router.post(
@@ -1017,6 +1072,7 @@ async def extract_from_github(
     Both the git clone and the C4 scan run in a background task so the HTTP
     response is never blocked by a slow or large repository download.
     """
+    request.github_url = request.github_url.strip().rstrip("/")
     if not request.github_url:
         raise HTTPException(status_code=400, detail="github_url is required")
 
@@ -1072,9 +1128,10 @@ async def extract_from_github_org(
     Note: Supports GitHub token via GITHUB_TOKEN env var for higher rate limits.
     Unauthenticated: 60 requests/hour | Authenticated: 5000 requests/hour
     """
-    import requests
     import os
     import re
+
+    import requests
 
     # Clean username - extract from URL if provided
     username = request.github_username.strip()
@@ -1267,7 +1324,9 @@ async def scan_repository(
             allowed_prefixes=["/tmp", "/repos", "/data", "/cms", "/app/data", "/app/sources/demo", "/host/repos"],
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(
+            status_code=400, detail="Invalid or inaccessible repository path"
+        ) from exc
 
     # Create task
     task_id = str(uuid.uuid4())
@@ -1281,7 +1340,7 @@ async def scan_repository(
         'repo_path': str(repo_path),
         'errors': [],
     }
-    
+
     # Start background scan with C4 Model
     background_tasks.add_task(
         run_c4_extraction,
@@ -1289,7 +1348,7 @@ async def scan_repository(
         repo_path,
         max_components=request.max_components_per_domain,
     )
-    
+
     return ScanResponse(
         task_id=task_id,
         status='pending',
@@ -1321,6 +1380,7 @@ async def _clone_and_extract(
     task['message'] = 'Cloning repository…'
     logger.info(f"Cloning {github_url} for task {task_id}")
 
+    temp_dir = None
     try:
         temp_dir = Path(tempfile.mkdtemp(prefix=f"code_arch_{task_id}_"))
         repo_path = await asyncio.get_event_loop().run_in_executor(
@@ -1333,14 +1393,19 @@ async def _clone_and_extract(
                 token=token,
             ),
         )
-    except Exception as exc:
-        logger.error(f"Clone failed for task {task_id}: {exc}")
-        task['status'] = 'failed'
-        task['progress'] = 0.0
-        task['message'] = f'Repository clone failed: {exc}'
-        task.setdefault('errors', []).append(str(exc))
+    except (GitCommandError, OSError, RuntimeError, ValueError) as exc:
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+        logger.warning("Clone failed for task %s (%s)", task_id, type(exc).__name__)
+        task["status"] = "failed"
+        task["progress"] = 0.0
+        task["message"] = "Could not clone this repository. Check the URL and access."
+        task.setdefault("errors", []).append(task["message"])
         return
 
+    if scan_tasks.get(task_id) is not task:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        return
     task['repo_path'] = str(repo_path)
     task['temp_dir'] = str(temp_dir)
     task['message'] = 'Repository cloned, starting scan'
@@ -1367,11 +1432,7 @@ async def run_c4_extraction(
         task['progress'] = 0.1
         task['message'] = 'Cloning repository'
 
-        # Initialize LLM (optional)
-        llm = get_llm_manager()
-
-        # Initialize C4 extractor
-        extractor = C4ArchitectureExtractor(repo_path=repo_path, llm_manager=llm)
+        extractor = C4ArchitectureExtractor(repo_path=repo_path)
 
         task['progress'] = 0.2
         task['message'] = 'Analysing architecture'
@@ -1386,6 +1447,8 @@ async def run_c4_extraction(
             repo_url=task.get('github_url', ''),
         )
 
+        if scan_tasks.get(task_id) is not task:
+            return
         task['progress'] = 0.9
         task['message'] = f'Extracted {len(c4_architecture["containers"])} containers, {len(c4_architecture["components"])} components'
         task['containers_count'] = len(c4_architecture['containers'])
@@ -1412,27 +1475,22 @@ async def run_c4_extraction(
 
     except Exception as e:
         logger.error(f"C4 extraction failed for task {task_id}: {e}", exc_info=True)
-        task = scan_tasks.get(task_id)
-        if task:
+        if task_id in scan_tasks:
             task['status'] = 'failed'
-            task['message'] = f'Extraction failed: {str(e)}'
-            task.setdefault('errors', []).append(str(e))
+            task["message"] = (
+                "Extraction failed. Check that the repository contains supported source files."
+            )
+            task.setdefault("errors", []).append(task["message"])
             logger.error(f"Task {task_id} failed: {task['message']}")
         else:
             logger.error(f"Task {task_id} disappeared during error handling")
 
     finally:
-        if 'temp_dir' in task:
+        if task and (owned_path := task.pop("temp_dir", None)):
             try:
-                shutil.rmtree(task['temp_dir'])
+                shutil.rmtree(owned_path)
             except (ConnectionError, RuntimeError, OSError) as cleanup_err:
                 logger.warning(f"Failed to cleanup temp directory: {cleanup_err}")
-            # Also clean up the parent session_dir (chunks + archive.zip)
-            session_dir = Path(task['temp_dir']).parent
-            try:
-                shutil.rmtree(session_dir)
-            except (ConnectionError, RuntimeError, OSError):
-                pass
 
 
 @router.get(
@@ -1502,16 +1560,12 @@ async def delete_scan_task(task_id: str):
     task = scan_tasks.get(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    
-    # Cleanup temp directory if exists
-    if 'temp_dir' in task:
-        try:
-            shutil.rmtree(task['temp_dir'])
-        except Exception as e:
-            logger.warning(f"Failed to cleanup temp directory: {e}")
-    
+
+    # The extraction worker owns cleanup, including during an in-flight scan.
+    if task["status"] == "pending" and (path := task.pop("temp_dir", None)):
+        shutil.rmtree(path, ignore_errors=True)
     del scan_tasks[task_id]
-    
+
     return {"message": "Task deleted successfully"}
 
 
@@ -1629,6 +1683,8 @@ async def get_code_architecture(task_id: Optional[str] = Query(default=None)):
     """
     try:
         if task_id:
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", task_id):
+                raise HTTPException(status_code=404, detail="Extraction not found")
             api_root = Path(__file__).resolve().parents[4]
             json_path = api_root / "sources" / "data" / "c4_extractions" / f"{task_id}.json"
             if not json_path.exists():
@@ -1669,12 +1725,10 @@ async def get_code_architecture(task_id: Optional[str] = Query(default=None)):
         # Return the loaded data directly
         return c4_data
 
-    except Exception as e:
-        logger.error(f"Failed to get architecture from JSON: {e}", exc_info=True)
+    except (OSError, ValueError) as exc:
         raise HTTPException(
-            status_code=500,
-            detail=f"Failed to get architecture: {str(e)}"
-        )
+            status_code=500, detail="Could not read architecture map"
+        ) from exc
 
 
 @router.post(
@@ -1760,9 +1814,9 @@ async def chat_with_architecture_context(request: ArchitectureChatRequest):
         )
 
     prompt = _build_architecture_chat_prompt(request)
-    llm_manager = get_llm_manager()
+    llm_manager = None if request.prefer_heuristic else get_llm_manager()
 
-    if llm_manager and not request.prefer_heuristic:
+    if llm_manager:
         try:
             response = llm_manager.generate_text(
                 prompt,

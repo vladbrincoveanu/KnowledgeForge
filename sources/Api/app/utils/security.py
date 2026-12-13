@@ -150,7 +150,10 @@ def validate_local_repo_path(raw_path: str, allowed_prefixes: Optional[list[str]
         raise ValueError(f"Repository path is not a directory: {resolved}")
 
     if allowed_prefixes:
-        if not any(str(resolved).startswith(prefix) for prefix in allowed_prefixes):
+        if not any(
+            resolved.is_relative_to(Path(prefix).resolve())
+            for prefix in allowed_prefixes
+        ):
             raise ValueError(
                 f"Repository path {resolved!r} is outside the allowed directories. "
                 f"Allowed: {allowed_prefixes}"

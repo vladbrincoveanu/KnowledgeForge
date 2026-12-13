@@ -1,0 +1,4 @@
+[submodule "sources/dagster-slurm"]
+	path = sources/dagster-slurm
+	url = https://github.com/ascii-supply-networks/dagster-slurm.git
+	update = none

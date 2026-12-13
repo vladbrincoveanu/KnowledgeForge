@@ -80,6 +80,7 @@ describe("FolderDropZone", () => {
       makeFile("project/.env"),
       makeFile("project/subdir/.env.local"),
       makeFile("project/node_modules/react/index.js"),
+      makeFile("project/.cache/knowledgeforge/history.db"),
     ];
 
     const input = document.querySelector(
@@ -95,7 +96,7 @@ describe("FolderDropZone", () => {
     await vi.waitFor(() => expect(zip).toHaveBeenCalled());
 
     const [zipEntries] = (zip as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(Object.keys(zipEntries)).toEqual(["src/index.ts"]);
+    expect(Object.keys(zipEntries)).toEqual(["project/src/index.ts"]);
     expect(Object.keys(zipEntries).join(",")).not.toContain("node_modules");
   });
 

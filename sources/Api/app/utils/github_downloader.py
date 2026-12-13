@@ -3,17 +3,17 @@
 import logging
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote, urlsplit
+
+from app.domain.exceptions import GitCommandError
 
 logger = logging.getLogger(__name__)
 
 
-_GIT_URL_PATTERN = re.compile(
-    r'^https?://[a-zA-Z0-9._-]+(?:/[a-zA-Z0-9._~:@%-]+){2,}(?:\.git)?/?$'
-)
+_GIT_URL_PATTERN = re.compile(r"https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9._~-]+){2,}/?")
 
 
 class GitHubDownloader:
@@ -22,7 +22,20 @@ class GitHubDownloader:
     @staticmethod
     def is_github_url(url: str) -> bool:
         """Return True for any HTTPS Git repository URL."""
-        return bool(_GIT_URL_PATTERN.match(url.strip()))
+        url = url.strip()
+        if not _GIT_URL_PATTERN.fullmatch(url):
+            return False
+        parsed = urlsplit(url)
+        host = parsed.hostname or ""
+        parts = parsed.path.strip("/").split("/")
+        if host in {"github.com", "bitbucket.org"} and len(parts) != 2:
+            return False
+        return (
+            "." in host
+            and all(part and not part.startswith("-") for part in host.split("."))
+            and all(part not in {".", ".."} for part in parts)
+            and parts[-1].removesuffix(".git") not in {"", ".", ".."}
+        )
 
     @staticmethod
     def _repo_name_from_url(url: str) -> str:
@@ -42,7 +55,7 @@ class GitHubDownloader:
         - Other:     https://oauth2:TOKEN@host/...        (safe default for self-hosted git)
 
         Precedence: explicit token > host-specific env var (GITHUB_TOKEN /
-        GITLAB_TOKEN / BITBUCKET_TOKEN) > GIT_TOKEN generic fallback.
+        GITLAB_TOKEN / BITBUCKET_TOKEN) for known hosts.
         """
         parsed = re.match(r'^(https?://)(.+)', url)
         if not parsed:
@@ -50,23 +63,24 @@ class GitHubDownloader:
         scheme, rest = parsed.group(1), parsed.group(2)
         host = rest.split("/")[0].lower()
 
+        # Automatic credentials are scoped to the exact public provider.
         if not token:
-            if "github.com" in host:
-                token = os.getenv("GITHUB_TOKEN")
-            elif "gitlab" in host:
-                token = os.getenv("GITLAB_TOKEN")
-            elif "bitbucket.org" in host:
-                token = os.getenv("BITBUCKET_TOKEN")
-            token = token or os.getenv("GIT_TOKEN")
+            variable = {
+                "github.com": "GITHUB_TOKEN",
+                "gitlab.com": "GITLAB_TOKEN",
+                "bitbucket.org": "BITBUCKET_TOKEN",
+            }.get(host)
+            token = os.getenv(variable) if variable else None
 
         if not token:
             return url
 
         # Choose the right credential format for the host.
         # If the token already contains a colon it's already user:secret — pass through.
+        token = quote(token, safe=":")
         if ":" in token:
             credentials = token
-        elif "github.com" in host:
+        elif host == "github.com":
             credentials = token          # GitHub accepts bare token as username
         else:
             credentials = f"oauth2:{token}"  # GitLab / self-hosted require oauth2 prefix
@@ -95,6 +109,8 @@ class GitHubDownloader:
         Returns:
             Path to the cloned repository
         """
+        if not GitHubDownloader.is_github_url(github_url):
+            raise ValueError("Invalid HTTPS repository URL")
         logger.info(f"Downloading repository from {github_url}")
 
         repo = GitHubDownloader._repo_name_from_url(github_url)
@@ -113,10 +129,16 @@ class GitHubDownloader:
 
         logger.info(f"Running: git clone {'--depth 1 ' if not full_history else ''}{github_url}")
         try:
-            subprocess.run(git_cmd, check=True, capture_output=True, text=True, timeout=300)
-        except subprocess.CalledProcessError as e:
-            logger.error(f"Git clone failed: {e.stderr}")
-            raise RuntimeError(f"Failed to clone repository: {e.stderr}")
+            subprocess.run(
+                git_cmd,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=300,
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            )
+        except subprocess.SubprocessError:
+            raise GitCommandError("Repository download failed") from None
 
         logger.info(f"Repository cloned successfully to {repo_path}")
         return repo_path

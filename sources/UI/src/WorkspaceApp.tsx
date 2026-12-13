@@ -1,3 +1,6 @@
+import Architecture from './workspace/Architecture';
+import { hosted } from './workspace/map';
+import { listMaps } from './workspace/session';
 import React, { useEffect, useState } from 'react';
 import {
   Link,
@@ -30,8 +33,12 @@ import './App.scss';
 const pages = [
   { path: '/workspace', label: 'Workspace', icon: FolderGit2 },
   { path: '/code-architecture', label: 'Architecture', icon: Boxes },
-  { path: '/review', label: 'Review', icon: ListChecks },
-  { path: '/settings', label: 'Settings', icon: Cog },
+  ...(hosted
+    ? []
+    : [
+        { path: '/review', label: 'Review', icon: ListChecks },
+        { path: '/settings', label: 'Settings', icon: Cog },
+      ]),
 ];
 
 function Workspace() {
@@ -53,7 +60,10 @@ function Workspace() {
           <h1>Workspace</h1>
           <p>Add a repository to map its services and dependencies.</p>
         </div>
-        <a className="work-link" href="/#solution">
+        <a
+          className="work-link"
+          href={hosted ? 'https://www.knowledge-forge.com/' : '/#solution'}
+        >
           View demo <ArrowUpRight size={16} />
         </a>
       </div>
@@ -76,6 +86,17 @@ function Workspace() {
           )}
         </section>
       </div>
+      {hosted && (
+        <div className="work-assist tab-info">
+          <p>
+            Maps stay in this tab until you clear them or close it. Chat uses
+            the selected map and available on-device AI.
+          </p>
+          {repos.some((r) => r.status === 'completed') && (
+            <p>Use the download icon to save a C4 map for MCP.</p>
+          )}
+        </div>
+      )}
       <div className="work-assist">
         <p>Want a free map of your first repository?</p>
         <a
@@ -99,7 +120,10 @@ export default function WorkspaceApp() {
     <RepoProvider>
       <div className="work-app">
         <header className="work-header">
-          <a href="/" aria-label="KnowledgeForge home">
+          <a
+            href={hosted ? 'https://www.knowledge-forge.com/' : '/'}
+            aria-label="KnowledgeForge home"
+          >
             <KFLogo />
           </a>
           <nav aria-label="Application">
@@ -110,15 +134,26 @@ export default function WorkspaceApp() {
               </NavLink>
             ))}
           </nav>
-          <a
-            className="work-github"
-            href="https://github.com/vladbrincoveanu/KnowledgeForge"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <img src="/assets/icons/github.svg" width="19" height="19" alt="" />{' '}
-            GitHub <ArrowUpRight size={14} />
-          </a>
+          {hosted ? (
+            <a className="work-github" href="https://www.knowledge-forge.com/">
+              KnowledgeForge <ArrowUpRight size={14} />
+            </a>
+          ) : (
+            <a
+              className="work-github"
+              href="https://github.com/vladbrincoveanu/KnowledgeForge"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <img
+                src="/assets/icons/github.svg"
+                width="19"
+                height="19"
+                alt=""
+              />{' '}
+              GitHub <ArrowUpRight size={14} />
+            </a>
+          )}
         </header>
         <main
           className={
@@ -130,7 +165,28 @@ export default function WorkspaceApp() {
             <Route path="workspace" element={<Workspace />} />
             <Route
               path="code-architecture"
-              element={<CodeArchitectureViewer />}
+              element={
+                hosted && !listMaps().length ? (
+                  <div className="work-body">
+                    <div className="work-title">
+                      <div>
+                        <h1>Architecture</h1>
+                        <p>
+                          Scan a repository to explore its systems and
+                          components.
+                        </p>
+                      </div>
+                      <Link className="work-link" to="/workspace">
+                        Add a project <ArrowUpRight size={16} />
+                      </Link>
+                    </div>
+                  </div>
+                ) : hosted ? (
+                  <Architecture />
+                ) : (
+                  <CodeArchitectureViewer />
+                )
+              }
             />
             <Route
               path="review/*"
