@@ -26,11 +26,20 @@ class TestMapTools(unittest.IsolatedAsyncioTestCase):
                     "source_file": "mail.py",
                     "container": "Mail",
                     "files": ["mail.py", "messages/subject.py"],
+                    "symbols": [{"source_file": "mail.py", "name": "send"}],
+                    "calls": [
+                        {
+                            "from": "send",
+                            "to": "read",
+                            "evidence": {"target_file": "in.py"},
+                        }
+                    ],
                 },
                 {
                     "name": "ingest",
                     "source_file": "in.py",
                     "files": ["in.py"],
+                    "symbols": [{"source_file": "in.py", "name": "read"}],
                     "container": "Mail",
                 },
             ],
@@ -81,6 +90,10 @@ class TestMapTools(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     found.structuredContent["matches"][0]["name"], "send()"
                 )
+                code = await client.call_tool(
+                    "inspect_node", {"view": "Code", "node": "in.py#read"}
+                )
+                self.assertEqual(code.structuredContent["incoming"], ["mail.py#send"])
                 all_nodes = await client.call_tool("search_map", {})
                 self.assertNotIn("private-user", str(all_nodes))
                 node = await client.call_tool(

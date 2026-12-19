@@ -63,9 +63,41 @@ const callForms = [
   'invocation_expression',
   'new_expression',
 ];
-function extract(node: Node, file: string, language: string) {
+function goContext(node: Node, file: string, modules: Map<string, string>) {
+  const dir = file.split('/').slice(0, -1);
+  while (dir.length && !modules.has(dir.join('/'))) dir.pop();
+  const root = dir.join('/');
+  const module = modules.get(root);
+  const goPackage = node
+    .descendantsOfType('package_clause')[0]
+    ?.namedChild(0)?.text;
+  const qualifiers = new Map<string, string>();
+  if (module) {
+    for (const spec of node.descendantsOfType('import_spec')) {
+      const path = spec?.childForFieldName('path')?.text.slice(1, -1);
+      if (!path?.startsWith(module + '/')) continue;
+      const alias =
+        spec?.childForFieldName('name')?.text ?? path.split('/').pop()!;
+      qualifiers.set(
+        alias,
+        (root ? root + '/' : '') + path.slice(module.length + 1) + '/',
+      );
+    }
+  }
+  return { goPackage, qualifiers };
+}
+
+function extract(
+  node: Node,
+  file: string,
+  language: string,
+  modules: Map<string, string>,
+) {
   const result: SymbolInfo[] = [];
+  const go = language === 'go' ? goContext(node, file, modules) : undefined;
+  const goPackage = go?.goPackage;
   for (const item of node.descendantsOfType(definitions)) {
+    if (result.length >= 200) break;
     if (!item) continue;
     const label =
       item.type === 'arrow_function'
@@ -78,7 +110,13 @@ function extract(node: Node, file: string, language: string) {
     const kind = /class|struct|interface|type_spec/.test(item.type)
       ? 'class'
       : 'function';
-    const calls = new Set<string>();
+    const param =
+      goPackage && item.type === 'method_declaration'
+        ? item.childForFieldName('receiver')?.namedChild(0)
+        : undefined;
+    const variable = param?.childForFieldName('name')?.text;
+    const receiver = param?.childForFieldName('type')?.text.replace(/^\*/, '');
+    const calls: SymbolInfo['calls'] = [];
     if (kind === 'function') {
       for (const call of item.descendantsOfType(callForms)) {
         const target =
@@ -86,9 +124,22 @@ function extract(node: Node, file: string, language: string) {
           call?.childForFieldName('name') ??
           call?.childForFieldName('constructor') ??
           call?.childForFieldName('method');
-        if (!target) continue;
+        if (!target || !call) continue;
+        const line = call.startPosition.row + 1;
         if (target.type === 'identifier' && target.text.length <= 100)
-          calls.add(target.text);
+          calls.push({ name: target.text, line });
+        else if (go && target.type === 'selector_expression') {
+          const operand = target.childForFieldName('operand');
+          const name = target.childForFieldName('field')?.text;
+          if (!name || name.length > 100 || operand?.type !== 'identifier')
+            continue;
+          const folder = go.qualifiers.get(operand.text);
+          if (variable === operand.text && receiver)
+            calls.push({ name, line, receiver });
+          else if (folder && /^[A-Z]/.test(name))
+            calls.push({ name, line, folder });
+        }
+        if (calls.length >= 100) break;
       }
     }
     result.push({
@@ -97,7 +148,9 @@ function extract(node: Node, file: string, language: string) {
       language,
       source: file,
       line: item.startPosition.row + 1,
-      calls: [...calls],
+      calls,
+      goPackage,
+      receiver,
     });
   }
   return result;
@@ -227,6 +280,7 @@ async function analyze(repo: string, archive: Blob) {
   const { roots, units: declared, links: deps } = deployments(files, coverage);
   const aliases = new Map<string, string>();
   const workspaceLinks = new Map<string, string>();
+  const goModules = new Map<string, string>();
   const sources: string[] = [];
   const project = repo.split('/').pop()!;
   // A package can be a library. Only promote an independent entry point,
@@ -246,6 +300,10 @@ async function analyze(repo: string, archive: Blob) {
     if (manifests.has(base)) {
       const technology = manifests.get(base)!;
       if (base === 'Dockerfile') continue;
+      if (base === 'go.mod') {
+        const path = /^module\s+([^\s"]+)/m.exec(decoder.decode(data))?.[1];
+        if (path) goModules.set(dir, path);
+      }
       let runtime = /^(pom.xml|build.gradle|go.mod|Cargo.toml)$/.test(base);
       let role: string | undefined;
       if (
@@ -308,7 +366,8 @@ async function analyze(repo: string, archive: Blob) {
   const parsers = new Map<string, Parser>();
   const result: Source[] = [];
   let scanned = 0;
-  const granular = sources.filter((p) => !isTest(p)).length <= 30;
+  // Bound the detailed index independently of the source/import scan.
+  let symbolBudget = 2400;
   let last = 0;
   for (const file of sources) {
     const language = isCode(file);
@@ -330,18 +389,19 @@ async function analyze(repo: string, archive: Blob) {
         if (isTest(file)) coverage.test_files++;
         else {
           facts.push(...factsFor(file, text));
-          const symbols = granular
-            ? extract(tree.rootNode, file, language)
-            : [];
-          if (granular && !symbols.length)
-            symbols.push({
-              name: file,
-              kind: 'module',
-              language,
-              source: file,
-              line: 1,
-              calls: [],
-            });
+          const generated =
+            /(?:\.pb\.go|_pb2(?:_grpc)?\.py)$/i.test(file) ||
+            /Code generated .*DO NOT EDIT|generated by the protocol buffer compiler/i.test(
+              text.slice(0, 500),
+            );
+          const symbols =
+            !generated && symbolBudget > 0
+              ? extract(tree.rootNode, file, language, goModules).slice(
+                  0,
+                  symbolBudget,
+                )
+              : [];
+          symbolBudget -= symbols.length;
           result.push({
             path: file,
             language,

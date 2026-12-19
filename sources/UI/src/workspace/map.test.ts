@@ -8,7 +8,13 @@ describe('browser workspace', () => {
     expect(publicRepo('https://github.com/acme/orders.git')).toBe(
       'acme/orders',
     );
+    const pin = 'a'.repeat(40);
+    expect(publicRepo('https://github.com/acme/orders/tree/' + pin)).toBe(
+      'acme/orders',
+    );
     for (const url of [
+      'https://github.com/o/p/tree/main',
+      'https://github.com/o/p/tree/' + pin + '/src',
       'https://github.com/org/project/issues',
       'http://github.com/o/p',
       'https://github.com/o/..',

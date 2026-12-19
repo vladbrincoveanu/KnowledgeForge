@@ -276,9 +276,13 @@ export function deployments(
     const dir = dirname(path),
       base = leaf(path);
     if (manifests.has(base) && dir) {
-      const dirs = folders.get(leaf(dir)) ?? new Set<string>();
+      const hint =
+        base === 'Dockerfile' && leaf(dir) === 'src' && dirname(dir)
+          ? leaf(dirname(dir))
+          : leaf(dir);
+      const dirs = folders.get(hint) ?? new Set<string>();
       dirs.add(dir);
-      folders.set(leaf(dir), dirs);
+      folders.set(hint, dirs);
     }
     const isCompose = compose.test(base);
     if (

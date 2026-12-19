@@ -130,7 +130,7 @@ export const RepoProvider: React.FC<{ children: React.ReactNode }> = ({
       return {
         ok: false,
         error:
-          "Enter a public GitHub URL in the form https://github.com/owner/repo.",
+          "Enter a public GitHub repository URL, optionally ending in /tree/ and a full commit SHA.",
       };
     if (!isValidGitUrl(trimmed)) {
       return {

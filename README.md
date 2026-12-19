@@ -12,7 +12,9 @@ rebuild them with the current scanner.
 
 - **Public GitHub** streams the full public ZIP through the existing GitHub
   endpoint. No GitHub credentials are required. The browser reads the snapshot
-  revision from the ZIP and can link evidence back to that commit.
+  revision from the ZIP and links evidence back to that commit. Paste a URL
+  ending in `/tree/<40-character commit SHA>` to pin the scan. A revision mismatch stops
+  the scan before saving.
 - **Local Folder** keeps private source on the device. Both paths use the same
   browser worker. Limits are 150 MiB per archive, 100,000 ZIP entries, 4 MiB
   per source file and 256 MiB of included content. The coverage control shows
@@ -20,8 +22,12 @@ rebuild them with the current scanner.
   minified bundles, secrets named .env and unsupported extensions are excluded.
 - **Scope** covers all eligible files within those limits. The scanner parses
   test and fixture files separately from application code. It groups larger
-  projects by source directory. Small projects expose symbols with unambiguous
-  same-file calls. Static Python and JS/TS imports, a set of recognized client
+  applications by source directory. For scopes of up to 32 files, the Code
+  view can index up to 200 declarations per file, 2,400 per scan, and the
+  first 100 call sites per function. Generated protobuf stubs stay at file
+  level. Go calls can link files in a package and locally imported functions
+  within a service. These are static matches, without type checking.
+  Static Python and JS/TS imports, a set of recognized client
   libraries and deployment declarations provide connection evidence. Imports
   can include deferred and type-only references. Neither imports nor deployment
   settings confirm traffic.
@@ -30,14 +36,14 @@ rebuild them with the current scanner.
   system alongside people and connected systems with supporting evidence.
   Container shows candidate applications and data stores. Component narrows
   to modules in one application. Code lists the selected module's files and
-  internal imports, or symbols and local calls for small projects.
+  internal imports, or symbols and direct calls for single-file modules.
   A source-only group can be explored even when no runtime was identified.
   One repository is treated as one system. Confirm business responsibilities,
   deployment boundaries and actual traffic with the project owners.
 - **Evidence** distinguishes configured connections, inferred connections
   and source imports. A client library alone does not demonstrate a network
   call. Data lists the entire current scope when the diagram pages through
-  neighbors. Code uses a file list for larger projects.
+  neighbors. Code uses a file list for larger scopes.
 - **Chat** uses the graph for direct questions. For other questions it can use
   an already available on-device browser model. Model answers are labeled.
 - **History** lives in the tab's session storage. Clear All removes the saved

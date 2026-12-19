@@ -83,3 +83,35 @@ test('oversized upstream responses fail before sending archive bytes', async (t)
   assert.equal(result.status, 413);
   assert.equal(out.count().bytes, 0);
 });
+
+test('only an exact GitHub commit may override HEAD', async (t) => {
+  const request = t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response('ok'),
+  );
+  const get = (revision) =>
+    github(
+      {
+        method: 'GET',
+        url: '/api/github?repo=acme%2Fshop&revision=' + revision,
+      },
+      response(),
+    );
+  for (const value of [
+    '',
+    'HEAD',
+    'main%2Fsrc',
+    'a'.repeat(39),
+    'z'.repeat(40),
+  ]) {
+    assert.equal((await get(value)).status, 400);
+  }
+  const pin = 'b'.repeat(40);
+  await get(pin);
+  assert.equal(request.mock.callCount(), 1);
+  assert.equal(
+    request.mock.calls[0].arguments[0],
+    'https://codeload.github.com/acme/shop/zip/' + pin,
+  );
+});

@@ -110,18 +110,21 @@ def index_map(snapshot: Record) -> dict[str, dict[str, Record]]:
             add_code(
                 component["name"], path, path, "Source file in " + component["name"]
             )
-        symbols = {}
         for symbol in component.get("symbols", []):
             symbol_path = symbol["source_file"]
             name = symbol_path + "#" + symbol["name"]
-            symbols[symbol["name"]] = name
             add_code(
                 component["name"], name, symbol_path, symbol.get("description", "")
             )
+
+    # A Go call can point into a later module. Build both endpoints first.
+    for component in snapshot.get("components", []):
         for call in component.get("calls", []):
-            source = symbols.get(call["from"])
-            target = symbols.get(call["to"])
-            if source and target:
+            evidence = call.get("evidence") or {}
+            path = evidence.get("source_file", component["source_file"])
+            source = path + "#" + call["from"]
+            target = evidence.get("target_file", path) + "#" + call["to"]
+            if source in code and target in code:
                 code[source]["outgoing"].append(target)
                 code[target]["incoming"].append(source)
     for source, target, _ in file_edges(snapshot):

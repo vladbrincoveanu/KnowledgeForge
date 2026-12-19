@@ -260,15 +260,17 @@ export function projectMap(
   }
   if (!sources.length && !declared.size)
     for (const unit of roots.values()) declared.set(unit.name, unit);
-  const symbols = sources.flatMap((file) => file.symbols);
-  const granular =
-    sources.length <= 30 && symbols.length > 0 && symbols.length <= 180;
+  // Larger scopes use the file/import view. A single-file component
+  // can display its declarations without obscuring neighbouring files.
+  const symbols = [...groups.values()].flatMap((files) =>
+    files.length <= 32 ? files.flatMap((file) => file.symbols) : [],
+  );
   const ownerRoots = new Map(
     [...roots].filter(([, unit]) => declared.has(unit.name)),
   );
   const map = buildMap(
     repo,
-    granular ? symbols : [],
+    symbols,
     ownerRoots,
     deps,
     declared,
@@ -333,20 +335,12 @@ export function projectMap(
       fileIndex.set(f.path, component.files!.length);
       areasByFile.set(f.path, component);
       component.files!.push(f.path);
-      const definitions = symbolsByFile.get(f.path);
-      if (
-        definitions &&
-        !definitions.every((d) => d.component_type === 'module')
-      ) {
-        component.symbols = definitions;
-        component.calls = calls.filter(
-          (c) => c.evidence?.source_file === f.path,
-        );
-      }
       modules.set(f.path, component.name);
     }
     for (const area of areas.values()) {
       const n = area.files!.length;
+      if (n === 1 && symbolsByFile.has(area.source_file))
+        area.symbols = symbolsByFile.get(area.source_file);
       area.description =
         n === 1
           ? 'Defined in ' + area.source_file
@@ -362,6 +356,25 @@ export function projectMap(
   const clientsByOwner = new Map<string, Link>(),
     containers = new Map<string, Link>(),
     components = new Map<string, Link>();
+  for (const call of calls) {
+    if (!call.evidence?.target_file) continue;
+    const source = areasByFile.get(call.evidence.source_file);
+    const target = areasByFile.get(call.evidence.target_file);
+    if (
+      !source?.symbols ||
+      !target?.symbols ||
+      source.container !== target.container
+    )
+      continue;
+    (source.calls ??= []).push(call);
+    if (source !== target)
+      connect(components, {
+        ...call,
+        from: source.name,
+        to: target.name,
+        evidence: { ...call.evidence, references: 1 },
+      });
+  }
   for (const file of sources)
     for (const { id, line, fallback } of file.imports) {
       const target =
@@ -435,5 +448,9 @@ export function projectMap(
     .sort((a, b) => b[1] - a[1])
     .map(([language]) => ({ language }));
   map.metadata.total_components = map.components.length;
+  coverage.indexed_symbols = map.components.reduce(
+    (n, c) => n + (c.symbols?.length ?? 0),
+    0,
+  );
   return map;
 }

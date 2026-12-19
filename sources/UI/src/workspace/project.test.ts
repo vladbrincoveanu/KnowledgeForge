@@ -134,6 +134,60 @@ describe('repository-wide map', () => {
     expect(m.containers).toHaveLength(0);
     expect(m.source_groups).toHaveLength(1);
   });
+  it('does not invent links across Go packages, receivers or duplicate declarations', () => {
+    const file = (
+      path: string,
+      goPackage: string,
+      name: string,
+      receiver?: string,
+    ): Source => ({
+      ...source(path),
+      language: 'go',
+      symbols: [
+        {
+          language: 'go',
+          kind: 'function',
+          line: 1,
+          source: path,
+          name,
+          goPackage,
+          receiver,
+          calls: [],
+        },
+      ],
+    });
+    const main = file('cmd/main.go', 'main', 'run', 'server');
+    main.symbols[0].calls = [
+      { name: 'read', line: 3, receiver: 'server' },
+      'write',
+      'send',
+      'save',
+      'ping',
+    ];
+    const map = scan([
+      main,
+      file('cmd/api.go', 'main', 'read', 'server'),
+      file('cmd/db.go', 'main', 'read', 'store'),
+      file('cmd/send.go', 'other', 'send'),
+      file('other/commands.go', 'main', 'write'),
+      file('cmd/a.go', 'main', 'save'),
+      file('cmd/b.go', 'main', 'save'),
+      file('cmd/health.go', 'main', 'ping', 'db'),
+    ]);
+    expect(map.relationships.components).toMatchObject([
+      {
+        from: 'cmd/main',
+        to: 'cmd/api',
+        label: 'calls',
+        evidence: {
+          source_file: 'cmd/main.go',
+          line: 3,
+          target_file: 'cmd/api.go',
+        },
+      },
+    ]);
+    expect(map.cross_imports).toEqual([]);
+  });
   it('reserves code symbols for a single component and records their local calls', () => {
     const file = source('checkout.py');
     file.symbols = ['submit', 'charge'].map((name, i) => ({
@@ -213,8 +267,9 @@ describe('repository-wide map', () => {
       { from: 'web', to: 'checkout' },
       { from: 'checkout', to: 'PostgreSQL' },
     ]);
-    expect(visible('Component', 'web')).toEqual(['web/ui']);
-    expect(visible('Component', 'checkout')).toEqual(['admin', 'server']);
+    expect(visible('Component', 'web')).toEqual(['ui.ts']);
+    expect(projectView('Component', m, [], 'web').items[0].id).toBe('web/ui');
+    expect(visible('Component', 'checkout')).toEqual(['admin.ts', 'server.py']);
   });
   it('resolves absolute imports in Python applications and standalone scripts', () => {
     const files = [

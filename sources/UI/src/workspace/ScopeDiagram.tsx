@@ -91,7 +91,8 @@ export function ScopeDiagram({
     update();
     return () => watcher.disconnect();
   }, []);
-  const horizontal = context && available > 1050;
+  const horizontal =
+    context && available > (view.items.length === 2 ? 700 : 1050);
   const width = context
     ? Math.max(130, Math.min(216, Math.floor((available - 60) / 2)))
     : 216;
@@ -276,26 +277,16 @@ export function CodeDiagram({ view, selected, select, scope }: Props) {
               {open && (
                 <div className="scope-trace">
                   {!incoming.length && !outgoing.length && (
-                    <p>No direct links recorded inside this component.</p>
+                    <p>No direct links recorded for this item.</p>
                   )}
                   {[...outgoing, ...incoming]
                     .slice(0, expanded ? undefined : 4)
                     .map((link, index) => {
                       const out = link.from === item.id;
                       const target = out ? link.to : link.from;
+                      const other = view.byId.get(target)!;
                       return (
-                        <button
-                          key={index}
-                          onClick={() => {
-                            select(target);
-                            setPage(
-                              Math.floor(
-                                view.items.findIndex((n) => n.id === target) /
-                                  20,
-                              ),
-                            );
-                          }}
-                        >
+                        <button key={index} onClick={() => select(target)}>
                           {out ? (
                             <ArrowUpRight size={15} />
                           ) : (
@@ -306,7 +297,10 @@ export function CodeDiagram({ view, selected, select, scope }: Props) {
                             : link.label === 'calls'
                               ? 'called by'
                               : 'imported by'}{' '}
-                          {view.byId.get(target)?.name}
+                          {other.name}
+                          {other.module && other.module !== item.module && (
+                            <small>{other.file?.split('/').pop()}</small>
+                          )}
                         </button>
                       );
                     })}

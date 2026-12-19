@@ -32,7 +32,7 @@ import {
 import { getMap, listMaps, saveMapFile, downloadFile } from './session';
 import { dependencyReview } from './dependencyReview';
 import { answerInTab } from './questions';
-import type { BrowserMap, Link } from './map';
+import { publicRepo, type BrowserMap, type Link } from './map';
 import {
   projectView,
   selectionLinks,
@@ -85,18 +85,16 @@ function Tile({
   );
 }
 
-function Diagram({
+function ComponentDiagram({
   view,
   selected,
   select,
-  level,
   scope,
   showAll,
 }: {
   view: View;
   selected: Item;
   select: (id: string) => void;
-  level: Level;
   scope: string;
   showAll: () => void;
 }) {
@@ -110,7 +108,10 @@ function Diagram({
   const related = [...neighbors.keys()].map((id) => view.byId.get(id)!);
   const connected = related.length > 0;
   const set = connected ? related : view.items;
-  const size = connected ? 4 : 6;
+  const others = connected
+    ? view.items.filter((item) => item !== selected && !neighbors.has(item.id))
+    : [];
+  const size = connected ? 4 : 12;
   const visible = set.slice(page * size, (page + 1) * size);
   const tile = (item: Item) => (
     <Tile
@@ -121,16 +122,10 @@ function Diagram({
     />
   );
   return (
-    <div
-      className={
-        level === 'Component' ? 'arch-stage component-scope' : 'arch-stage'
-      }
-    >
-      {level === 'Component' && (
-        <div className="scope-component-label">
-          <Server size={16} /> {scope}
-        </div>
-      )}
+    <div className="arch-stage component-scope">
+      <div className="scope-component-label">
+        <Server size={16} /> {scope}
+      </div>
       <div className="arch-canvas">
         {connected ? (
           <div
@@ -196,17 +191,27 @@ function Diagram({
         ) : (
           <div className="arch-unlinked">
             <div className="arch-grid">{visible.map(tile)}</div>
-            {level === 'Portfolio' && (
-              <p>Choose a repository to explore its system context.</p>
-            )}
-            {(level === 'Component' || level === 'Code') && (
-              <p>
-                No connections recorded for this module in the selected scope.
-              </p>
-            )}
+            <p>No direct links recorded for {selected.name} in this scope.</p>
           </div>
         )}
       </div>
+      {others.length > 0 && (
+        <div className="arch-siblings">
+          <span>Other modules</span>
+          {others.slice(0, 12).map((item) => (
+            <button
+              key={item.id}
+              title={item.file ?? item.name}
+              onClick={() => select(item.id)}
+            >
+              {item.name}
+            </button>
+          ))}
+          {others.length > 12 && (
+            <button onClick={showAll}>+{others.length - 12} more</button>
+          )}
+        </div>
+      )}
       <div className="arch-foot">
         <span>
           {connected
@@ -459,7 +464,11 @@ function Inspector({
         <Icon size={24} />
         <div>
           <small>{item.type}</small>
-          <h2>{item.name}</h2>
+          <h2>
+            {item.type === 'Repository'
+              ? item.name.split('/').pop()
+              : item.name}
+          </h2>
         </div>
       </div>
       {chat ? (
@@ -585,23 +594,42 @@ export default function Architecture() {
   const [coverageOpen, setCoverageOpen] = useState(false);
   const [selectedId, setSelectedId] = useState('');
   const scopes = [...map.containers, ...(map.source_groups ?? [])];
+  const preferred = useMemo(() => {
+    const implemented = new Set(map.components.map((c) => c.container));
+    const services = projectView('Container', map, projects, '').items;
+    return (
+      services.find((s) => implemented.has(s.id))?.id ??
+      map.components[0]?.container ??
+      services[0]?.id ??
+      ''
+    );
+  }, [map, projects]);
   const container =
-    scopes.find((c) => c.name === state?.container)?.name ??
-    map.components[0]?.container ??
-    map.containers[0]?.name ??
-    '';
-  const component =
-    map.components.find(
-      (c) => c.container === container && c.name === state?.component,
-    )?.name ??
-    map.components.find((c) => c.container === container)?.name ??
-    '';
-  const view = useMemo(
-    () => projectView(level, map, projects, container, component),
-    [level, map, projects, container, component],
+    scopes.find((c) => c.name === state?.container)?.name ?? preferred;
+  const modules = useMemo(
+    () => projectView('Component', map, projects, container),
+    [map, projects, container],
   );
+  const component =
+    modules.byId.get(state?.component)?.id ?? modules.items[0]?.id ?? '';
+  const view = useMemo(
+    () =>
+      level === 'Component'
+        ? modules
+        : projectView(level, map, projects, container, component),
+    [level, map, projects, container, component, modules],
+  );
+  const focus =
+    level === 'Container'
+      ? container
+      : level === 'Component'
+        ? component
+        : level === 'Code'
+          ? state?.symbol
+          : undefined;
   const selected =
-    view.byId.get(selectedId) ??
+    view.items.find((i) => i.id === selectedId) ??
+    view.items.find((i) => i.id === focus) ??
     (level === 'Portfolio' ? view.byId.get(active.task_id) : undefined) ??
     view.items[0];
   const { metadata } = map;
@@ -619,6 +647,7 @@ export default function Architecture() {
     project = active.task_id,
     scope = '',
     module = '',
+    symbol = '',
   ) => {
     previous.current.set(key, { id: selected?.id ?? '', mode, chat, search });
     navigate('/code-architecture', {
@@ -627,6 +656,7 @@ export default function Architecture() {
         level: target,
         container: scope,
         component: module,
+        symbol,
         parent: level,
       },
     });
@@ -634,6 +664,11 @@ export default function Architecture() {
   const select = (id: string) => {
     if (level === 'Portfolio') {
       go('Context', id);
+      return;
+    }
+    const peer = view.byId.get(id);
+    if (level === 'Code' && peer?.module && peer.module !== component) {
+      go('Code', active.task_id, container, peer.module, id);
       return;
     }
     setSelectedId(id);
@@ -651,38 +686,28 @@ export default function Architecture() {
           : level === 'Component' && selected
             ? 'Explore code'
             : undefined;
-  const drill = next
-    ? () =>
-        go(
-          levels[levels.indexOf(level) + 1],
-          active.task_id,
-          level === 'Container'
-            ? selected.id
-            : level === 'Component'
-              ? container
-              : '',
-          level === 'Component' ? selected.id : '',
-        )
-    : undefined;
   const goLevel = (target: Level) => {
     if (target === level) return;
-    const scoped = target === 'Code' || target === 'Component';
-    const dest =
-      scoped &&
-      level === 'Container' &&
-      selected &&
-      map.components.some((c) => c.container === selected.id)
+    const dest = level === 'Container' && selected ? selected.id : container;
+    const chosen =
+      level === 'Component' && selected
         ? selected.id
-        : container;
+        : dest === container
+          ? component
+          : '';
     go(
       target,
       active.task_id,
-      scoped ? dest : '',
-      target === 'Code' && level === 'Component' && selected
-        ? selected.id
-        : component,
+      dest,
+      chosen,
+      level === 'Code' ? selected?.id : state?.symbol,
     );
   };
+  const drill = next
+    ? () => goLevel(levels[levels.indexOf(level) + 1])
+    : undefined;
+  const module = modules.byId.get(component);
+  const repo = publicRepo(active.url);
   const query = search.toLowerCase().trim();
   const results = useMemo(() => {
     if (!query) return view.items;
@@ -741,12 +766,15 @@ export default function Architecture() {
             <FolderGit2 size={19} />
             <select
               aria-label="Repository"
+              title={active.repo_name}
               value={active.task_id}
               onChange={(e) => go('Context', e.target.value)}
             >
               {projects.map((p) => (
                 <option key={p.task_id} value={p.task_id}>
-                  {p.repo_name}
+                  {projects.length === 1
+                    ? p.repo_name.split('/').pop()
+                    : p.repo_name}
                 </option>
               ))}
             </select>
@@ -893,13 +921,13 @@ export default function Architecture() {
                       : 'Container scope'
                   }
                   value={container}
-                  onChange={(e) =>
-                    go('Component', active.task_id, e.target.value)
-                  }
+                  onChange={(e) => go(level, active.task_id, e.target.value)}
                 >
                   {scopes
-                    .filter((c) =>
-                      map.components.some((m) => m.container === c.name),
+                    .filter(
+                      (c) =>
+                        c.name === container ||
+                        map.components.some((m) => m.container === c.name),
                     )
                     .map((c) => (
                       <option key={c.name}>{c.name}</option>
@@ -918,11 +946,11 @@ export default function Architecture() {
                     go('Code', active.task_id, container, e.target.value)
                   }
                 >
-                  {map.components
-                    .filter((c) => c.container === container)
-                    .map((c) => (
-                      <option key={c.name}>{c.name}</option>
-                    ))}
+                  {modules.items.map((c) => (
+                    <option key={c.id} title={c.file} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
                 </select>
                 <ChevronDown size={14} />
               </label>
@@ -938,7 +966,7 @@ export default function Architecture() {
                 ) : (
                   <CheckCircle2 size={15} />
                 )}{' '}
-                {coverage?.archive_files && map.c4_model_version === '1.1'
+                {coverage?.indexed_symbols !== undefined
                   ? metadata.scan_summary
                   : 'Previous scan · Rescan in Workspace'}{' '}
                 <Info size={14} />
@@ -947,7 +975,7 @@ export default function Architecture() {
           </div>
           {coverageOpen && level !== 'Portfolio' && (
             <div className="arch-coverage">
-              {coverage?.archive_files ? (
+              {coverage?.indexed_symbols !== undefined ? (
                 <>
                   <p>
                     Archive contains {plural(coverage.archive_files, 'file')}.{' '}
@@ -960,6 +988,11 @@ export default function Architecture() {
                     {number(coverage.skipped_manifests)} manifests skipped ·{' '}
                     {plural(coverage.syntax_warnings, 'file')} with syntax
                     warnings.
+                  </p>
+                  <p>
+                    {plural(coverage.indexed_symbols, 'symbol')} indexed. Code
+                    shows static calls, including Go calls within a service.
+                    Generated stubs and large scopes use the file view.
                   </p>
                   <p>
                     Compose links show startup dependencies. Plain Kubernetes
@@ -996,7 +1029,10 @@ export default function Architecture() {
                   )}
                 </div>
               ) : (
-                'No implementation found in this scope.'
+                <p>
+                  No source files found for {container}. Choose another scope
+                  above to explore its implementation.
+                </p>
               )}
             </div>
           ) : query || mode === 'Data' ? (
@@ -1054,6 +1090,44 @@ export default function Architecture() {
                 </div>
               )}
             </div>
+          ) : level === 'Portfolio' ? (
+            <div className="arch-stage arch-portfolio">
+              {projects.map((p) => (
+                <article key={p.task_id}>
+                  <button
+                    data-testid="map-node"
+                    onClick={() => select(p.task_id)}
+                  >
+                    <FolderGit2 size={26} />
+                    <span>
+                      <strong>{p.repo_name}</strong>
+                      <small>
+                        {view.byId.get(p.task_id)?.subtitle} · {p.summary}
+                      </small>
+                    </span>
+                    <ArrowRight size={19} />
+                  </button>
+                  {p.container_names.length > 0 && (
+                    <div className="arch-siblings">
+                      <span>Containers</span>
+                      {p.container_names.slice(0, 16).map((name) => (
+                        <button
+                          key={name}
+                          onClick={() => go('Container', p.task_id, name)}
+                        >
+                          {name}
+                        </button>
+                      ))}
+                      {p.container_names.length > 16 && (
+                        <button onClick={() => go('Container', p.task_id)}>
+                          +{p.container_names.length - 16} more
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
           ) : level === 'Container' || level === 'Context' ? (
             <ScopeDiagram
               view={view}
@@ -1068,15 +1142,18 @@ export default function Architecture() {
               view={view}
               selected={selected}
               select={select}
-              scope={component}
+              scope={
+                module?.file && module.files?.length === 1
+                  ? module.file
+                  : component
+              }
             />
           ) : (
-            <Diagram
+            <ComponentDiagram
               key={scopeKey}
               view={view}
               selected={selected}
               select={select}
-              level={level}
               scope={
                 container +
                 (map.source_groups?.some((u) => u.name === container)
@@ -1098,11 +1175,7 @@ export default function Architecture() {
             next={next}
             chat={chat}
             setChat={setChat}
-            repoUrl={
-              active.url.startsWith('https://github.com/')
-                ? active.url
-                : undefined
-            }
+            repoUrl={repo ? 'https://github.com/' + repo : undefined}
           />
         )}
       </div>

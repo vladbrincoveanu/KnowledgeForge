@@ -28,6 +28,17 @@ export function factsFor(path: string, text: string): Fact[] {
       });
   }
   if (/^readme\.md$/i.test(path)) {
+    const shopping =
+      /\b(?:users?|shoppers?|customers?) can browse\b[^.\n]{0,100}\badd\b[^.\n]{0,60}\bcart\b[^.\n]{0,80}\b(?:purchase|buy|check out|place orders?)\b/i;
+    if (shopping.test(text)) {
+      match(shopping, 'audience', 'Shopper');
+      match(
+        shopping,
+        'purpose',
+        'Shoppers can browse products, add items to a cart and place orders.',
+      );
+      return facts;
+    }
     match(
       /(?:helps?|for|enables?) (?:every |software |application )?developers?\b/i,
       'audience',
@@ -124,13 +135,16 @@ export function describeSystem(
   if (actor) {
     const role = audience?.name ?? (browser ? 'Web user' : 'CLI user');
     if (role !== system.name) {
-      const label = audience
-        ? purpose
-          ? 'Diagnoses issues'
-          : 'Uses the system'
-        : browser
-          ? 'Uses the web app'
-          : 'Runs commands';
+      const label =
+        role === 'Shopper'
+          ? 'Browses and buys products'
+          : audience
+            ? purpose
+              ? 'Diagnoses issues'
+              : 'Uses the system'
+            : browser
+              ? 'Uses the web app'
+              : 'Runs commands';
       system.actors.push({
         name: role,
         source_file: actor.source_file,

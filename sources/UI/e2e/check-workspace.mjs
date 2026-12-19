@@ -309,3 +309,86 @@ test('malformed tab history does not prevent a new scan', async (t) => {
   await page.goto(new URL('/workspace', base).href);
   await expect(page.getByText('No repositories queued')).toBeVisible();
 });
+
+test('a pinned multi-service scan keeps scope and follows calls across Go files', async (t) => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  if (local) await serveBuild(page);
+  const sha = 'a'.repeat(40);
+  const repo = 'https://github.com/acme/shop';
+  const files = {
+    'shop/README.md': strToU8(
+      '# Shop\nUsers can browse products, add them to the cart and purchase them.',
+    ),
+    'shop/compose.yaml': strToU8(
+      'services:\n  frontend:\n    build: ./web\n    depends_on: [catalog]\n  catalog:\n    build: ./catalog\n',
+    ),
+    'shop/web/go.mod': strToU8('module example.org/web\n'),
+    'shop/web/handlers.go': strToU8(
+      'package main\nimport price "example.org/web/money"\ntype server struct{}\nfunc (s *server) home() {\n s.products()\n price.Sum()\n}\n',
+    ),
+    'shop/web/rpc.go': strToU8(
+      'package main\nfunc (s *server) products() {}\n',
+    ),
+    'shop/web/money/math.go': strToU8('package money\nfunc Sum() {}\n'),
+    'shop/catalog/main.go': strToU8('package main\nfunc products() {}\n'),
+  };
+  for (let i = 0; i < 34; i++)
+    files['shop/tools/tool' + i + '.py'] = strToU8('pass\n');
+  let revision = 'b'.repeat(40);
+  await page.route('**/api/github?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('repo')).toBe('acme/shop');
+    expect(params.get('revision')).toBe(sha);
+    // GitHub records the commit as the archive's end-of-directory comment.
+    const zip = Buffer.from(zipSync(files));
+    zip.writeUInt16LE(revision.length, zip.length - 2);
+    await route.fulfill({
+      contentType: 'application/zip',
+      body: Buffer.concat([zip, Buffer.from(revision)]),
+    });
+  });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const title = page.locator('.arch-inspector-title h2');
+  await page.goto(new URL('/workspace', base).href);
+  await page.getByLabel('Repository URL').fill(repo + '/tree/' + sha);
+  await button('Add').click();
+  await page.getByRole('button', { name: /^Extract/ }).click();
+  await expect(page.getByTestId('repo-row')).toContainText(
+    'could not be verified',
+  );
+  revision = sha;
+  await page.getByRole('button', { name: /^(Extract|Rescan|Retry)/ }).click();
+  await page.getByRole('link', { name: 'Open architecture map' }).click();
+  await expect(page.getByTestId('system-context')).toContainText('Shopper');
+  await button('Component').click();
+  await expect(page.getByLabel('Container scope')).toHaveValue('frontend');
+  await expect(title).toHaveText('handlers.go');
+  await expect(page.getByTestId('map-summary')).toContainText(
+    '3 components · 2 connections',
+  );
+  await button('Explore code').click();
+  await expect(title).toHaveText('home');
+  await button('calls products rpc.go').click();
+  await expect(title).toHaveText('products');
+  await expect(page.getByRole('link', { name: /rpc.go L2/ })).toHaveAttribute(
+    'href',
+    repo + '/blob/' + sha + '/web/rpc.go#L2',
+  );
+  await expect(button('called by home handlers.go')).toBeVisible();
+  await button('Back').click();
+  await expect(title).toHaveText('home');
+  await button('calls Sum math.go').click();
+  await expect(title).toHaveText('Sum');
+  await page.getByLabel('Container scope').selectOption('catalog');
+  await expect(button('Code')).toHaveAttribute('aria-pressed', 'true');
+  await expect(title).toHaveText('products');
+  await button('Component').click();
+  await expect(title).toHaveText('main.go');
+  await button('Container').click();
+  await expect(title).toHaveText('catalog');
+  await button('Portfolio').click();
+  await button('frontend').click();
+  await expect(title).toHaveText('frontend');
+});
