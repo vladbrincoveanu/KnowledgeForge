@@ -61,6 +61,7 @@ export const useRepos = (): RepoContextValue => {
 const isValidGitUrl = (url: string): boolean => {
   try {
     const u = new URL(url);
+    const segments = u.pathname.split("/").filter(Boolean).length;
     return (
       u.protocol === "https:" &&
       !u.username &&
@@ -68,8 +69,9 @@ const isValidGitUrl = (url: string): boolean => {
       !u.search &&
       !u.hash &&
       u.hostname.includes(".") &&
-      (u.hostname !== "github.com" || publicRepo(url) !== null) &&
-      u.pathname.split("/").filter(Boolean).length >= 2
+      segments >= 2 &&
+      (u.hostname !== "github.com" ||
+        (publicRepo(url) !== null && (hosted || segments === 2)))
     );
   } catch {
     return false;

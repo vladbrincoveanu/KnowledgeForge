@@ -265,18 +265,16 @@ export function projectMap(
   const symbols = [...groups.values()].flatMap((files) =>
     files.length <= 32 ? files.flatMap((file) => file.symbols) : [],
   );
-  const ownerRoots = new Map(
-    [...roots].filter(([, unit]) => declared.has(unit.name)),
-  );
   const map = buildMap(
     repo,
     symbols,
-    ownerRoots,
+    new Map(),
     deps,
     declared,
     scanned,
     skipped,
     coverage,
+    parent,
   );
   // A symbol belongs to the code view. C4 components always represent
   // groups of functionality, even when the project is small.

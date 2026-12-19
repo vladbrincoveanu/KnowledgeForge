@@ -87,6 +87,28 @@ function goContext(node: Node, file: string, modules: Map<string, string>) {
   return { goPackage, qualifiers };
 }
 
+// Imported names can be shadowed inside a Go function. Only link
+// selectors for which the qualifier is unambiguous in this function.
+function goBindings(item: Node) {
+  const names = new Set<string>();
+  for (const decl of item.descendantsOfType([
+    'parameter_declaration',
+    'variadic_parameter_declaration',
+    'var_spec',
+    'const_spec',
+    'short_var_declaration',
+    'range_clause',
+    'receive_statement',
+  ])) {
+    if (!decl) continue;
+    const left = decl.childForFieldName('left');
+    for (const id of left?.namedChildren ?? decl.childrenForFieldName('name')) {
+      if (id?.type === 'identifier') names.add(id.text);
+    }
+  }
+  return names;
+}
+
 function extract(
   node: Node,
   file: string,
@@ -118,6 +140,7 @@ function extract(
     const receiver = param?.childForFieldName('type')?.text.replace(/^\*/, '');
     const calls: SymbolInfo['calls'] = [];
     if (kind === 'function') {
+      const bindings = go?.qualifiers.size ? goBindings(item) : undefined;
       for (const call of item.descendantsOfType(callForms)) {
         const target =
           call?.childForFieldName('function') ??
@@ -136,7 +159,11 @@ function extract(
           const folder = go.qualifiers.get(operand.text);
           if (variable === operand.text && receiver)
             calls.push({ name, line, receiver });
-          else if (folder && /^[A-Z]/.test(name))
+          else if (
+            folder &&
+            !bindings?.has(operand.text) &&
+            /^[A-Z]/.test(name)
+          )
             calls.push({ name, line, folder });
         }
         if (calls.length >= 100) break;

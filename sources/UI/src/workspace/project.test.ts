@@ -198,11 +198,15 @@ describe('repository-wide map', () => {
       line: i + 1,
       calls: i ? [] : ['charge'],
     }));
-    const m = scan([file, source('mailer.py')]);
+    const other = source('mailer.py');
+    other.symbols = [{ ...file.symbols[1], source: other.path }];
+    const m = scan([file, other]);
     expect(m.components.map((c) => c.name)).toEqual(['checkout', 'mailer']);
     const code = projectView('Code', m, [], 'checkout', 'checkout');
     expect(code.items.map((n) => n.name)).toEqual(['submit', 'charge']);
-    expect(code.links).toMatchObject([{ from: 'submit', to: 'charge' }]);
+    expect(code.links).toMatchObject([
+      { from: 'submit', to: code.items[1].id },
+    ]);
     expect(m.relationships.components).toEqual([]);
   });
   it('keeps actors, browser, server, database and implementation in distinct scopes', () => {
@@ -318,10 +322,30 @@ describe('repository-wide map', () => {
       source('src/app/server.py'),
       source('static/admin/index.ts'),
     ];
+    files[1].symbols = [
+      {
+        source: files[1].path,
+        kind: 'function',
+        language: 'typescript',
+        line: 1,
+        name: 'render',
+        calls: [],
+      },
+    ];
     const m = projectMap(
       'example/tool',
       files,
-      new Map(),
+      new Map([
+        [
+          'src/app',
+          {
+            name: 'api',
+            technology: 'Python',
+            description: 'web',
+            container_type: 'service',
+          },
+        ],
+      ]),
       new Map(),
       [],
       new Map(),
@@ -336,11 +360,11 @@ describe('repository-wide map', () => {
       },
       factsFor('src/app/server.py', "ROOT_URLCONF = 'routes'"),
     );
-    expect(m.containers.map((u) => u.name)).toEqual(['tool']);
+    expect(m.containers.map((u) => u.name)).toEqual(['api']);
     expect(
       m.components.find((c) => c.source_file === 'static/admin/index.ts')
         ?.container,
-    ).not.toBe('tool');
+    ).toBe(m.source_groups[0].name);
     expect(m.source_groups).toHaveLength(1);
   });
   it('distinguishes a browser entry point from shared render helpers', () => {

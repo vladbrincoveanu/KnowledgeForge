@@ -91,6 +91,7 @@ export function buildMap(
   scanned: number,
   skipped: number,
   coverage?: Coverage,
+  fileOwners?: ReadonlyMap<string, string>,
 ) {
   const name = repo.split('/').pop()!;
   const fallback: Unit = {
@@ -100,6 +101,8 @@ export function buildMap(
     container_type: 'inferred',
   };
   const owner = (path: string) => {
+    const assigned = fileOwners?.get(path);
+    if (assigned) return assigned;
     const dir = path.split('/').slice(0, -1);
     while (dir.length) {
       const match = units.get(dir.join('/'));
@@ -137,10 +140,12 @@ export function buildMap(
       receiver,
       name,
     ]);
-  const goSymbols = new Map<string, SymbolInfo | null>();
+  const definitions = new Map<string, SymbolInfo | null>();
+  const local = (path: string, name: string) => JSON.stringify([path, name]);
   const register = (id: string, sym: SymbolInfo) =>
-    goSymbols.set(id, goSymbols.has(id) ? null : sym);
+    definitions.set(id, definitions.has(id) ? null : sym);
   for (const sym of symbols) {
+    if (sym.language !== 'go') register(local(sym.source, sym.name), sym);
     if (!sym.goPackage || sym.kind !== 'function') continue;
     register(key(sym, sym.name, sym.receiver), sym);
     if (!sym.receiver && /^[A-Z]/.test(sym.name))
@@ -168,12 +173,11 @@ export function buildMap(
               folder: undefined,
             }
           : call;
-      const possible = byName.get(site.name);
-      const to = item.goPackage
-        ? goSymbols.get(key(item, site.name, site.receiver, site.folder))
-        : possible?.length === 1 && possible[0].source === item.source
-          ? possible[0]
-          : undefined;
+      const to = definitions.get(
+        item.goPackage
+          ? key(item, site.name, site.receiver, site.folder)
+          : local(item.source, site.name),
+      );
       if (!to || to === item || targets.has(to)) continue;
       targets.set(to, site.line);
       for (const sym of [item, to]) scores.set(sym, (scores.get(sym) ?? 0) + 1);

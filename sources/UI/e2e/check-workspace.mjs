@@ -326,7 +326,7 @@ test('a pinned multi-service scan keeps scope and follows calls across Go files'
     ),
     'shop/web/go.mod': strToU8('module example.org/web\n'),
     'shop/web/handlers.go': strToU8(
-      'package main\nimport price "example.org/web/money"\ntype server struct{}\nfunc (s *server) home() {\n s.products()\n price.Sum()\n}\n',
+      'package main\nimport price "example.org/web/money"\ntype server struct{}\nfunc (s *server) home() {\n s.products()\n price.Sum()\n}\nfunc other(price server) { price.Sum() }\nfunc local() { price := server{}; price.Sum() }\nfunc (server) Sum() {}\n',
     ),
     'shop/web/rpc.go': strToU8(
       'package main\nfunc (s *server) products() {}\n',
@@ -381,6 +381,9 @@ test('a pinned multi-service scan keeps scope and follows calls across Go files'
   await expect(title).toHaveText('home');
   await button('calls Sum math.go').click();
   await expect(title).toHaveText('Sum');
+  await expect(page.getByTestId('map-summary')).toContainText(
+    '1 symbol · 1 connection',
+  );
   await page.getByLabel('Container scope').selectOption('catalog');
   await expect(button('Code')).toHaveAttribute('aria-pressed', 'true');
   await expect(title).toHaveText('products');
