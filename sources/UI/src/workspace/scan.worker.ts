@@ -99,9 +99,11 @@ function goBindings(item: Node) {
     'short_var_declaration',
     'range_clause',
     'receive_statement',
+    'type_switch_statement',
   ])) {
-    if (!decl) continue;
-    const left = decl.childForFieldName('left');
+    if (!decl || decl.parent?.parent?.type === 'function_type') continue;
+    const left =
+      decl.childForFieldName('left') ?? decl.childForFieldName('alias');
     for (const id of left?.namedChildren ?? decl.childrenForFieldName('name')) {
       if (id?.type === 'identifier') names.add(id.text);
     }

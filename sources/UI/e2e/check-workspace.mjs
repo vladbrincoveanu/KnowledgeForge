@@ -326,7 +326,7 @@ test('a pinned multi-service scan keeps scope and follows calls across Go files'
     ),
     'shop/web/go.mod': strToU8('module example.org/web\n'),
     'shop/web/handlers.go': strToU8(
-      'package main\nimport price "example.org/web/money"\ntype server struct{}\nfunc (s *server) home() {\n s.products()\n price.Sum()\n}\nfunc other(price server) { price.Sum() }\nfunc local() { price := server{}; price.Sum() }\nfunc (server) Sum() {}\n',
+      'package main\nimport price "example.org/web/money"\ntype server struct{}\nfunc (s *server) home(cb func(price int)) {\n s.products()\n price.Sum()\n}\nfunc other(price server) { price.Sum() }\nfunc local() { price := server{}; price.Sum() }\nfunc localType(v any) { switch price := v.(type) { case server: price.Sum() } }\nfunc (server) Sum() {}\n',
     ),
     'shop/web/rpc.go': strToU8(
       'package main\nfunc (s *server) products() {}\n',
@@ -370,6 +370,7 @@ test('a pinned multi-service scan keeps scope and follows calls across Go files'
   );
   await button('Explore code').click();
   await expect(title).toHaveText('home');
+  await expect(button('calls Sum math.go')).toBeVisible();
   await button('calls products rpc.go').click();
   await expect(title).toHaveText('products');
   await expect(page.getByRole('link', { name: /rpc.go L2/ })).toHaveAttribute(
