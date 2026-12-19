@@ -52,6 +52,8 @@ export interface Unit {
   container_type: string;
 }
 export type Link = {
+  // Empty means no Compose profile restriction. Absent means unknown or inapplicable.
+  source_profiles?: string[];
   from: string;
   to: string;
   label: string;

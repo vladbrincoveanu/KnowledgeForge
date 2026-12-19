@@ -22,8 +22,9 @@ rebuild them with the current scanner.
   test and fixture files separately from application code. It groups larger
   projects by source directory. Small projects expose symbols with unambiguous
   same-file calls. Static Python and JS/TS imports, a set of recognized client
-  libraries and Compose declarations provide connection evidence. Inferred
-  boundaries and client imports cannot confirm deployment or traffic.
+  libraries and deployment declarations provide connection evidence. Imports
+  can include deferred and type-only references. Neither imports nor deployment
+  settings confirm traffic.
 - **C4 views** follow the [C4 model](https://c4model.com/diagrams).
   Portfolio lists saved repositories. Context puts one inferred software
   system alongside people and connected systems with supporting evidence.
@@ -49,6 +50,29 @@ The root Vercel project serves the presentation. Its ignored build step skips
 workspace-only commits, including changes to the review jobs.
 To check a release, run `node e2e/check-workspace.mjs https://knowledge-forge-workspace.vercel.app`
 from `sources/UI` with Chrome installed.
+
+## Review a shared service before a rollout
+
+In a fresh scan, open **Explore containers**. Search for a service, select it
+and choose **Download dependency review**. The local text file lists direct
+incoming links, the revision if available, the declaring service and the
+reference location. Shared Compose defaults can put several references on
+the same line. Read the corresponding service declaration to verify the merge.
+The local MCP tool `inspect_node` returns the same link citations in
+`connection_evidence` when available. Keep paths and service names private.
+
+- Compose `depends_on` expresses startup order. The review includes services
+  across profiles and identifies literal profile restrictions on each source.
+  Verify active profiles and overrides for the rollout.
+- Plain manifests immediately under `k8s`, `kubernetes` or
+  `kubernetes-manifests` can link a literal container address to a Service
+  whose selector matches one Deployment, StatefulSet or DaemonSet in the same
+  directory and namespace. Only environment keys ending in `_ADDR`, `_HOST`,
+  `_URL` or `_ENDPOINT` are considered. No templates, ConfigMap substitution,
+  secrets, overlays or cluster queries are evaluated.
+- Root deployments take precedence over nested examples, with Compose preferred
+  at the same level. Source folders matched by name are estimates. Check
+  missing links manually, especially for other repositories or shared settings.
 
 ## Run the workspace locally
 

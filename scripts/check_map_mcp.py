@@ -39,7 +39,17 @@ class TestMapTools(unittest.IsolatedAsyncioTestCase):
                 "components": [{"from": "ingest", "to": "send()", "label": "imports"}],
                 "containers": [
                     {"from": "API", "to": "Queue"},
-                    {"from": "Queue", "to": "Mail"},
+                    {
+                        "from": "Queue",
+                        "to": "Mail",
+                        "label": "depends_on",
+                        "source_profiles": ["full"],
+                        "evidence": {
+                            "source_file": "compose.yaml",
+                            "line": 7,
+                            "unrelated": "private-user",
+                        },
+                    },
                     {"from": "Queue", "to": "API"},
                     {"from": "Mail", "to": "missing"},
                 ],
@@ -78,6 +88,25 @@ class TestMapTools(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(node.structuredContent["incoming"], ["Queue"])
                 self.assertEqual(node.structuredContent["outgoing"], [])
+                expected = [
+                    {
+                        "from": "Queue",
+                        "to": "Mail",
+                        "label": "depends_on",
+                        "source_profiles": ["full"],
+                        "source_file": "compose.yaml",
+                        "line": 7,
+                    }
+                ]
+                self.assertEqual(
+                    node.structuredContent["connection_evidence"], expected
+                )
+                queue = await client.call_tool(
+                    "inspect_node", {"view": "Container", "node": "Queue"}
+                )
+                self.assertEqual(
+                    queue.structuredContent["connection_evidence"], expected
+                )
                 impact = await client.call_tool(
                     "review_diff",
                     {

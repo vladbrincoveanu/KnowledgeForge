@@ -92,11 +92,16 @@ export function listMaps() {
 }
 export function saveMapFile(id: string) {
   const map = getMap(id);
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(
-    new Blob([JSON.stringify(map, null, 2)], { type: 'application/json' }),
+  downloadFile(
+    map.system_context.name + '-c4.json',
+    JSON.stringify(map, null, 2),
+    'application/json',
   );
-  a.download = map.system_context.name.replace(/[^\w.-]/g, '-') + '-c4.json';
+}
+export function downloadFile(name: string, data: string, type: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data], { type }));
+  a.download = name.replace(/[^\w.-]/g, '-');
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

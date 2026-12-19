@@ -41,13 +41,19 @@ export function graphAnswer(
   const children = components.filter((item) => item.container === name);
   if (
     node &&
-    /who calls|what calls|called by|depends on (it|this)|used by|upstream|caller|incoming|impact|break/.test(
+    /who calls|what calls|called by|(?:who|what|which)(?: (?:other |upstream )?(?:services?|systems?|modules?|components?|apps?|workloads?|containers?|files?))? (?:depends? on|uses?|calls?)\b|depends on (it|this)|used by|upstream|caller|incoming|impact|break/.test(
       q,
     )
   ) {
     return node.incoming?.length
-      ? name + ' is used by ' + connectedNames(node.incoming) + '.'
-      : 'This map records no incoming connections to ' + name + '.';
+      ? 'Incoming links to ' +
+          name +
+          ' from ' +
+          connectedNames(node.incoming) +
+          '.'
+      : 'This map records no incoming connections to ' +
+          name +
+          '. Check deployment settings before ruling out dependents.';
   }
   if (node && /depend|calls?\b|uses?\b|outgoing|downstream/.test(q)) {
     return node.outgoing?.length
@@ -122,7 +128,7 @@ export async function answerInTab(
   ).LanguageModel;
   if (
     !model ||
-    /source|file|where|defined|path|caller|depend|calls?\b|upstream|downstream|used by|component|inside|contains?/i.test(
+    /source|file|where|defined|path|caller|depend|calls?\b|uses?\b|incoming|outgoing|upstream|downstream|used by|component|inside|contains?/i.test(
       message,
     )
   )

@@ -12,16 +12,16 @@ import language8 from '@vscode/tree-sitter-wasm/wasm/tree-sitter-ruby.wasm?url';
 import language9 from '@vscode/tree-sitter-wasm/wasm/tree-sitter-cpp.wasm?url';
 import language10 from '@vscode/tree-sitter-wasm/wasm/tree-sitter-c-sharp.wasm?url';
 import { unzipSync } from 'fflate';
-import { parse } from 'yaml';
-import type { Coverage, SymbolInfo, Unit, Link } from './map';
+import { deployments } from './deployments';
+import type { Coverage, SymbolInfo } from './map';
 import {
   archiveLimit,
   isTest,
   fileLimit,
   scanLimit,
   includePath,
+  kubernetes,
   manifests,
-  compose,
   isCode,
 } from './sourceFiles';
 import { factsFor, type Fact } from './evidence';
@@ -105,41 +105,40 @@ function extract(node: Node, file: string, language: string) {
 
 function imports(node: Node, language: string) {
   const found: Source['imports'] = [];
-  for (const item of node.namedChildren) {
+  const python = language === 'python';
+  if (!python && !['javascript', 'typescript', 'tsx'].includes(language))
+    return found;
+  const items = node.descendantsOfType(
+    python
+      ? ['import_from_statement', 'import_statement']
+      : ['import_statement', 'export_statement', 'call_expression'],
+  );
+  for (const item of items) {
     if (!item) continue;
     const line = item.startPosition.row + 1;
-    if (language === 'python') {
-      if (item.type === 'import_from_statement') {
-        const id = item.childForFieldName('module_name')?.text;
-        if (id) found.push({ id, line });
-      } else if (item.type === 'import_statement') {
-        for (const entry of item.namedChildren) {
-          if (!entry) continue;
-          const id = entry.childForFieldName('name')?.text ?? entry.text;
-          if (/^[\w.]+$/.test(id)) found.push({ id, line });
-        }
+    if (python) {
+      const module = item.childForFieldName('module_name')?.text;
+      if (module && !/^\.+$/.test(module)) {
+        found.push({ id: module, line });
+        continue;
       }
-    } else if (
-      item.type === 'import_statement' ||
-      item.type === 'export_statement'
-    ) {
+      // "from . import util" may refer to a sibling module, or an
+      // attribute exported by the package initializer.
+      for (const entry of item.childrenForFieldName('name')) {
+        if (!entry) continue;
+        const name = entry.childForFieldName('name')?.text ?? entry.text;
+        if (/^[\w.]+$/.test(name))
+          found.push({ id: (module ?? '') + name, line, fallback: module });
+      }
+    } else if (item.type === 'call_expression') {
+      const fn = item.childForFieldName('function');
+      if (fn?.type !== 'identifier' || fn.text !== 'require') continue;
+      const arg = item.childForFieldName('arguments')?.namedChild(0);
+      if (arg?.type === 'string')
+        found.push({ id: arg.text.slice(1, -1), line });
+    } else {
       const id = item.childForFieldName('source')?.text.slice(1, -1);
       if (id) found.push({ id, line });
-    } else if (
-      item.type === 'lexical_declaration' ||
-      item.type === 'variable_declaration'
-    ) {
-      for (const variable of item.namedChildren) {
-        const value = variable?.childForFieldName('value');
-        if (
-          value?.type === 'call_expression' &&
-          value.childForFieldName('function')?.text === 'require'
-        ) {
-          const arg = value.childForFieldName('arguments')?.namedChild(0);
-          if (arg?.type === 'string')
-            found.push({ id: arg.text.slice(1, -1), line });
-        }
-      }
     }
   }
   return found;
@@ -177,7 +176,14 @@ function unpack(bytes: Uint8Array, coverage: Coverage) {
   });
   const keys = Object.keys(files);
   const prefix = keys[0]?.split('/')[0] + '/';
-  const trim = keys.every((key) => key.startsWith(prefix)) ? prefix.length : 0;
+  // A raw ZIP containing just k8s/*.yaml has no repository wrapper.
+  const trim = keys.every(
+    (key) =>
+      key.startsWith(prefix) &&
+      (!kubernetes.test(key) || kubernetes.test(key.slice(prefix.length))),
+  )
+    ? prefix.length
+    : 0;
   const entries = new Map<string, Uint8Array>();
   for (const key of keys) entries.set(key.slice(trim), files[key]);
   return entries;
@@ -218,11 +224,9 @@ async function analyze(repo: string, archive: Blob) {
     );
   }
   const facts: Fact[] = [];
-  const roots = new Map<string, Unit>(),
-    declared = new Map<string, Unit>();
+  const { roots, units: declared, links: deps } = deployments(files, coverage);
   const aliases = new Map<string, string>();
   const workspaceLinks = new Map<string, string>();
-  const deps: Link[] = [];
   const sources: string[] = [];
   const project = repo.split('/').pop()!;
   // A package can be a library. Only promote an independent entry point,
@@ -280,7 +284,7 @@ async function analyze(repo: string, archive: Blob) {
       if (dir && !runtime) continue;
       if (
         !roots.has(dir) ||
-        (roots.get(dir)?.container_type !== 'service' &&
+        (!declared.has(roots.get(dir)!.name) &&
           roots.get(dir)?.technology === 'Node.js')
       )
         roots.set(dir, {
@@ -291,76 +295,6 @@ async function analyze(repo: string, archive: Blob) {
           role,
           evidence: { source_file: path, line: 1 },
         });
-    } else if (compose.test(base)) {
-      try {
-        const config = parse(decoder.decode(data), {
-          maxAliasCount: 10,
-          logLevel: 'silent',
-        });
-        for (const [name, value] of Object.entries(config?.services || {})) {
-          if (!value || typeof value !== 'object') continue;
-          const service = value as {
-            image?: string;
-            build?: string | { context?: string };
-            depends_on?: string[] | Record<string, unknown>;
-          };
-          const engine =
-            typeof service.image === 'string'
-              ? service.image.split('/').pop()?.split(/[:@]/)[0]?.toLowerCase()
-              : '';
-          const store = new Map([
-            ['postgres', 'PostgreSQL'],
-            ['redis', 'Redis'],
-            ['mysql', 'MySQL'],
-            ['mongo', 'MongoDB'],
-            ['mariadb', 'MariaDB'],
-            ['elasticsearch', 'Elasticsearch'],
-          ]).get(engine || '');
-          const unit = {
-            name,
-            technology: store || 'Docker Compose',
-            description: 'Declared in ' + path + '.',
-            container_type: store ? 'store' : 'service',
-            role: store
-              ? store === 'Redis'
-                ? 'Key-value store'
-                : 'Database'
-              : 'Compose service',
-            evidence: { source_file: path, line: 1 },
-          };
-          declared.set(name, unit);
-          const build =
-            typeof service.build === 'string'
-              ? service.build
-              : service.build?.context;
-          if (typeof build === 'string') {
-            const root = [dir, build]
-              .join('/')
-              .split('/')
-              .filter((p) => p && p !== '.')
-              .join('/');
-            roots.set(root, unit);
-          }
-          const depends = service.depends_on ?? [];
-          for (const target of Array.isArray(depends)
-            ? depends
-            : Object.keys(depends)) {
-            if (
-              typeof target === 'string' &&
-              Object.hasOwn(config.services, target)
-            )
-              deps.push({
-                from: name,
-                to: target,
-                label: 'depends_on',
-                description:
-                  name + ' depends on ' + target + ' in ' + path + '.',
-              });
-          }
-        }
-      } catch {
-        coverage.skipped_manifests++;
-      }
     }
   }
   for (const [alias, key] of workspaceLinks) {

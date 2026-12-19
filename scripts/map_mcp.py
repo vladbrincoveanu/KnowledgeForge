@@ -68,6 +68,27 @@ def index_map(snapshot: Record) -> dict[str, dict[str, Record]]:
             if src and dst and dst["name"] not in src["outgoing"]:
                 src["outgoing"].append(dst["name"])
                 dst["incoming"].append(src["name"])
+            if view != "Container" or not src or not dst:
+                continue
+            evidence = link.get("evidence")
+            if not isinstance(evidence, dict):
+                continue
+            file, line = evidence.get("source_file"), evidence.get("line")
+            if not isinstance(file, str) or type(line) is not int or line < 1:
+                continue
+            citation = {
+                "from": src["name"],
+                "to": dst["name"],
+                "label": link.get("label", ""),
+                "source_file": file,
+                "line": line,
+            }
+            profiles = link.get("source_profiles")
+            if isinstance(profiles, list) and all(isinstance(p, str) for p in profiles):
+                citation["source_profiles"] = profiles
+            src.setdefault("connection_evidence", []).append(citation)
+            if src is not dst:
+                dst.setdefault("connection_evidence", []).append(citation)
     # File paths must retain Git's case sensitivity. Qualify symbols by path.
     code: dict[str, Record] = {}
     views["Code"] = code

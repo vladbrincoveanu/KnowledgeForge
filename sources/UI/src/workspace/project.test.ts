@@ -35,6 +35,35 @@ function scan(
   );
 }
 describe('repository-wide map', () => {
+  it('matches emitted JS paths without guessing among local candidates', () => {
+    const links = (...targets: string[]) => {
+      const m = scan([
+        source('a/use.ts', '../b/data.js'),
+        ...targets.map((p) => source(p)),
+      ]);
+      return m.relationships.components.map((e) => e.evidence?.target_file);
+    };
+    expect(links('b/data.ts')).toEqual(['b/data.ts']);
+    expect(links('b/data.tsx')).toEqual(['b/data.tsx']);
+    expect(links('b/data.ts', 'b/data.js')).toEqual(['b/data.js']);
+    expect(links('b/data.ts', 'b/data.tsx')).toEqual([]);
+    expect(links('b/data/index.ts')).toEqual([]);
+    expect(isTest('src/test-d/ky.ts')).toBe(true);
+  });
+  it('prefers Python sibling modules, falling back to package attributes', () => {
+    const user = source('a/mod/file.py');
+    user.imports = [
+      { id: '..utils', fallback: '..', line: 1 },
+      { id: '..attr', fallback: '..', line: 2 },
+    ];
+    const m = scan([user, source('a/utils.py'), source('a/__init__.py')]);
+    const files = m.components.flatMap((c) => c.files!);
+    const targets = m.components.flatMap(
+      (c) => c.imports?.map(([, i]) => c.files![i]) ?? [],
+    );
+    targets.push(...m.cross_imports.map(([, i]) => files[i]));
+    expect(targets.sort()).toEqual(['a/__init__.py', 'a/utils.py']);
+  });
   it('retains the final file and counts each directed import once', () => {
     const files = Array.from({ length: 600 }, (_, i) =>
       source('src/app/f' + i + '.ts'),

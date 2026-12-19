@@ -75,6 +75,15 @@ describe('browser workspace', () => {
     };
     expect(graphAnswer('What calls this?', selection)).toContain('store');
     expect(graphAnswer('What does it depend on?', selection)).toContain('mail');
+    expect(
+      graphAnswer('Which services depend on checkout?', selection),
+    ).toContain('store');
+    expect(graphAnswer('What does checkout depend on?', selection)).toContain(
+      'mail',
+    );
+    expect(
+      graphAnswer('Who uses this?', { node: { name: 'cache' } }),
+    ).toContain('no incoming');
   });
   it('never initiates model downloads', async () => {
     const create = vi.fn();

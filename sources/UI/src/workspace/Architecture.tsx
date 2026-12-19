@@ -29,7 +29,8 @@ import {
   Server,
   X,
 } from 'lucide-react';
-import { getMap, listMaps, saveMapFile } from './session';
+import { getMap, listMaps, saveMapFile, downloadFile } from './session';
+import { dependencyReview } from './dependencyReview';
 import { answerInTab } from './questions';
 import type { BrowserMap, Link } from './map';
 import {
@@ -411,7 +412,7 @@ function Inspector({
       <section>
         <h3>
           {incoming ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
-          {incoming ? 'Used by' : 'Depends on'}{' '}
+          {incoming ? 'Incoming links' : 'Outgoing links'}{' '}
           <small>{number(links.length)}</small>
         </h3>
         {links.map((link, i) => {
@@ -466,6 +467,28 @@ function Inspector({
       ) : (
         <div className="arch-details">
           <p>{item.description}</p>
+          {(item.kind === 'container' || item.kind === 'store') && (
+            <>
+              {!view.incoming.get(item.id)?.length && (
+                <p>
+                  No incoming links recorded. Check shared settings and
+                  deployment overrides.
+                </p>
+              )}
+              <button
+                className="arch-review"
+                onClick={() =>
+                  downloadFile(
+                    item.name + '-review.txt',
+                    dependencyReview(map, item.id),
+                    'text/plain;charset=utf-8',
+                  )
+                }
+              >
+                <Download size={16} /> Download dependency review
+              </button>
+            </>
+          )}
           {drill && (
             <button className="arch-primary" onClick={drill}>
               {next}
@@ -939,10 +962,12 @@ export default function Architecture() {
                     warnings.
                   </p>
                   <p>
-                    Containers are inferred unless declared in Compose. Links
-                    show static evidence. Import links cover Python and
-                    JavaScript or TypeScript. Dynamic calls and deployment
-                    topology may be missing.
+                    Compose links show startup dependencies. Plain Kubernetes
+                    manifests can show configured endpoints. The scanner prefers
+                    root deployments, then Compose within the same level.
+                    Neither proves runtime traffic. Imports cover Python,
+                    JavaScript and TypeScript. Missing links may need manual
+                    review.
                   </p>
                 </>
               ) : (

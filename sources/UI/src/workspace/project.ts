@@ -11,7 +11,7 @@ import {
 export interface Source {
   path: string;
   language: string;
-  imports: { id: string; line: number }[];
+  imports: { id: string; line: number; fallback?: string }[];
   symbols: SymbolInfo[];
 }
 export const technology = (language: string) =>
@@ -127,6 +127,19 @@ function resolver(
         targets.push(join(root, id.slice(pkg.length)) ?? '');
     }
     for (const key of targets) {
+      // TypeScript ESM often spells a local .ts source as its emitted .js.
+      // Keep exact matches first and never guess between ambiguous stems.
+      if (
+        (s.language === 'typescript' || s.language === 'tsx') &&
+        id.startsWith('.') &&
+        key.endsWith('.js') &&
+        !paths.has(key)
+      ) {
+        const stem = key.slice(0, -3);
+        const file = paths.get(stem);
+        if (file && (file.path === stem + '.ts' || file.path === stem + '.tsx'))
+          return file;
+      }
       const result = paths.get(key);
       if (
         result &&
@@ -350,8 +363,9 @@ export function projectMap(
     containers = new Map<string, Link>(),
     components = new Map<string, Link>();
   for (const file of sources)
-    for (const { id, line } of file.imports) {
-      const target = resolve(file, id);
+    for (const { id, line, fallback } of file.imports) {
+      const target =
+        resolve(file, id) ?? (fallback ? resolve(file, fallback) : undefined);
       const evidence = {
         source_file: file.path,
         line,

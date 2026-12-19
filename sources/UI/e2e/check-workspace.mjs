@@ -68,6 +68,14 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
   await expect(page.getByTestId('system-context')).toBeVisible();
   await button('Explore containers').click();
   await expect(page.getByTestId('system-boundary')).toBeVisible();
+  await page.getByTestId('map-node').filter({ hasText: 'cache' }).click();
+  const review = page.waitForEvent('download');
+  await button('Download dependency review').click();
+  const brief = await readFile(await (await review).path(), 'utf8');
+  expect(brief).toContain('[ ] shop → cache · depends_on');
+  expect(brief).toContain('compose.yaml L4');
+  expect(brief).not.toContain('private-code-marker');
+  expect(brief).not.toContain('excluded-marker');
   await page.getByTestId('map-node').filter({ hasText: 'shop' }).click();
   await button('Explore components').click();
   await button('Explore code').click();
@@ -80,7 +88,9 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
   await page
     .getByRole('button', { name: 'What calls this?', exact: true })
     .click();
-  await expect(page.getByText('receipt is used by submit.')).toBeVisible();
+  await expect(
+    page.getByText('Incoming links to receipt from submit.'),
+  ).toBeVisible();
   await button('Back').click();
   await expect(button('Component')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByLabel('Container scope')).toHaveValue('shop');
@@ -103,6 +113,47 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
   await page.reload();
   await expect(page.getByText('No repositories queued')).toBeVisible();
   expect(unexpected).toEqual([]);
+});
+
+test('file evidence follows emitted JS paths, CommonJS expressions and deferred Python imports', async (t) => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  if (local) await serveBuild(page);
+  await page.goto(new URL('/workspace', base).href);
+  await page.getByRole('tab', { name: 'Local Folder' }).click();
+  const buffer = Buffer.from(
+    zipSync({
+      'app/src/entry.ts': strToU8("export {run} from './run.js';"),
+      'app/src/run.ts': strToU8('export function run() {}'),
+      'app/lib/index.js': strToU8("module.exports = require('./task').exec;"),
+      'app/lib/task.js': strToU8('exports.exec = () => {};'),
+      'app/pkg/__init__.py': strToU8(''),
+      'app/pkg/main.py': strToU8(
+        'def load():\n    from . import job as helper\n    return helper\n',
+      ),
+      'app/pkg/job.py': strToU8('def run(): pass\n'),
+    }),
+  );
+  await page
+    .locator('input[accept*="zip"]')
+    .setInputFiles({ name: 'app.zip', mimeType: 'application/zip', buffer });
+  await page.getByRole('button', { name: /^Extract/ }).click();
+  const downloading = page.waitForEvent('download');
+  await page.getByTitle('Download C4 JSON for MCP').click({ timeout: 15000 });
+  const data = JSON.parse(
+    await readFile(await (await downloading).path(), 'utf8'),
+  );
+  const all = data.components.flatMap((c) => c.files);
+  const localEdges = data.components.flatMap((c) =>
+    (c.imports ?? []).map(([a, b, n]) => [c.files[a], c.files[b], n]),
+  );
+  const cross = data.cross_imports.map(([a, b, n]) => [all[a], all[b], n]);
+  expect([...localEdges, ...cross].sort()).toEqual([
+    ['lib/index.js', 'lib/task.js', 1],
+    ['pkg/main.py', 'pkg/job.py', 2],
+    ['src/entry.ts', 'src/run.ts', 1],
+  ]);
 });
 
 test('cancelling the public archive request returns the queue to idle', async (t) => {

@@ -443,6 +443,16 @@
     line-height: 1.62;
     font-size: 15px;
   }
+  .arch-review {
+    margin-top: 12px;
+    min-height: 36px;
+    color: var(--blue);
+    text-align: left;
+    font-size: 14px;
+  }
+  .arch-review:hover {
+    text-decoration: underline;
+  }
   .arch-primary {
     width: 100%;
     background: var(--blue);
