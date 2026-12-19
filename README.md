@@ -26,7 +26,10 @@ rebuild them with the current scanner.
   view can index up to 200 declarations per file, 2,400 per scan, and the
   first 100 call sites per function. Generated protobuf stubs stay at file
   level. Go calls can link files in a package and locally imported functions
-  within a service. These are static matches, without type checking.
+  within a service. These are static matches, without type checking. If a
+  local binding shadows an import name anywhere in a Go function, the scanner
+  omits calls through that import for the entire function, even outside the
+  block that declares the binding.
   Static Python and JS/TS imports, a set of recognized client
   libraries and deployment declarations provide connection evidence. Imports
   can include deferred and type-only references. Neither imports nor deployment

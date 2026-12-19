@@ -370,7 +370,6 @@ test('a pinned multi-service scan keeps scope and follows calls across Go files'
   );
   await button('Explore code').click();
   await expect(title).toHaveText('home');
-  await expect(button('calls Sum math.go')).toBeVisible();
   await button('calls products rpc.go').click();
   await expect(title).toHaveText('products');
   await expect(page.getByRole('link', { name: /rpc.go L2/ })).toHaveAttribute(
