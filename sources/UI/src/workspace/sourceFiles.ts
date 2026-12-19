@@ -30,6 +30,8 @@ export const manifests = new Map(
   }),
 );
 export const compose = /^(docker-)?compose\.ya?ml$/i;
+export const kubernetes =
+  /(?:^|\/)(?:kubernetes-manifests|kubernetes|k8s)\/[^/]+\.ya?ml$/i;
 export const isCode = (path: string) =>
   types[path.split('.').pop()!.toLowerCase()];
 
@@ -38,7 +40,7 @@ export const archiveLimit = 150 * MB;
 export const fileLimit = 4 * MB;
 export const scanLimit = 256 * MB;
 export const isTest = (path: string) =>
-  /(^|\/)(tests?|__tests__|fixtures|__fixtures__|__mocks__|testutils|specs?)(\/|$)|(^|\/)test_|[._](test|spec)\./i.test(
+  /(^|\/)(tests?|test-d|__tests__|fixtures|__fixtures__|__mocks__|testutils|specs?)(\/|$)|(^|\/)test_|[._](test|spec)\./i.test(
     path,
   );
 export function includePath(path: string) {
@@ -52,6 +54,7 @@ export function includePath(path: string) {
     (/^readme\.md$/i.test(base) ||
       manifests.has(base) ||
       compose.test(base) ||
+      kubernetes.test(path) ||
       Object.hasOwn(types, base.split('.').pop()!.toLowerCase()))
   );
 }

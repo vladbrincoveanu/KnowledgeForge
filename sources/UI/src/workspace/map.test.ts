@@ -8,7 +8,13 @@ describe('browser workspace', () => {
     expect(publicRepo('https://github.com/acme/orders.git')).toBe(
       'acme/orders',
     );
+    const pin = 'a'.repeat(40);
+    expect(publicRepo('https://github.com/acme/orders/tree/' + pin)).toBe(
+      'acme/orders',
+    );
     for (const url of [
+      'https://github.com/o/p/tree/main',
+      'https://github.com/o/p/tree/' + pin + '/src',
       'https://github.com/org/project/issues',
       'http://github.com/o/p',
       'https://github.com/o/..',
@@ -75,6 +81,15 @@ describe('browser workspace', () => {
     };
     expect(graphAnswer('What calls this?', selection)).toContain('store');
     expect(graphAnswer('What does it depend on?', selection)).toContain('mail');
+    expect(
+      graphAnswer('Which services depend on checkout?', selection),
+    ).toContain('store');
+    expect(graphAnswer('What does checkout depend on?', selection)).toContain(
+      'mail',
+    );
+    expect(
+      graphAnswer('Who uses this?', { node: { name: 'cache' } }),
+    ).toContain('no incoming');
   });
   it('never initiates model downloads', async () => {
     const create = vi.fn();

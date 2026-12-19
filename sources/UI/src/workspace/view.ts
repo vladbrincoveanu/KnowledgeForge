@@ -19,6 +19,8 @@ export interface Item {
   file?: string;
   line?: number;
   files?: string[];
+  module?: string;
+  symbols?: number;
   kind:
     | 'project'
     | 'external'
@@ -45,6 +47,7 @@ export function projectView(
     containers,
     components,
   } = map;
+  const peers: Item[] = [];
   let items: Item[] = [],
     links: Link[] = [];
   if (level === 'Portfolio') {
@@ -119,34 +122,58 @@ export function projectView(
       .filter((c) => c.container === container)
       .map((c) => ({
         id: c.name,
-        name: c.name,
+        name: c.files?.length === 1 ? c.source_file.split('/').pop()! : c.name,
         type: c.component_type,
+        symbols: c.symbols?.length,
         kind: 'component',
         description: c.description,
         file: c.source_file,
         files: c.files,
         line: c.line,
-        subtitle: c.files
-          ? plural(c.files.length, 'file') + ' · ' + c.language
-          : c.language,
+        subtitle: c.symbols?.length
+          ? c.language + ' · ' + plural(c.symbols.length, 'symbol')
+          : c.files
+            ? plural(c.files.length, 'file') + ' · ' + c.language
+            : c.language,
       }));
+    const names = new Set<string>();
+    const repeated = new Set<string>();
+    for (const item of items) {
+      if (names.has(item.name)) repeated.add(item.name);
+      names.add(item.name);
+    }
+    for (const item of items)
+      if (repeated.has(item.name) && item.file) item.name = item.file;
     links = edges.components;
   } else {
     const owner = components.find(
       (c) => c.container === container && c.name === component,
     );
     if (owner?.symbols?.length) {
-      items = owner.symbols.map((sym) => ({
-        id: sym.name,
-        name: sym.name,
-        type: sym.component_type,
-        kind: 'code',
-        subtitle: sym.language,
-        description: sym.description,
-        file: sym.source_file,
-        line: sym.line,
-      }));
-      links = owner.calls ?? [];
+      // Keep the list scoped to this file but allow following a call
+      // in either direction across files in the same service.
+      const names = new Set(owner.symbols.map((s) => s.name));
+      const siblings = components.filter((c) => c.container === container);
+      links = siblings
+        .flatMap((c) => c.calls ?? [])
+        .filter((l) => names.has(l.from) || names.has(l.to));
+      const linked = new Set(links.flatMap((l) => [l.from, l.to]));
+      for (const module of siblings) {
+        for (const sym of module.symbols ?? []) {
+          if (module !== owner && !linked.has(sym.name)) continue;
+          (module === owner ? items : peers).push({
+            id: sym.name,
+            name: sym.name.split(' · ')[0],
+            type: sym.component_type,
+            kind: 'code',
+            subtitle: sym.language + ' · ' + sym.source_file.split('/').pop(),
+            description: sym.description,
+            file: sym.source_file,
+            line: sym.line,
+            module: module.name,
+          });
+        }
+      }
     } else if (owner) {
       const files = owner.files ?? [owner.source_file];
       items = files.map((file) => ({
@@ -167,9 +194,10 @@ export function projectView(
       }));
     }
   }
-  const byId = new Map(items.map((item) => [item.id, item]));
-  const incoming = new Map(items.map((item) => [item.id, [] as Link[]]));
-  const outgoing = new Map(items.map((item) => [item.id, [] as Link[]]));
+  const all = [...items, ...peers];
+  const byId = new Map(all.map((item) => [item.id, item]));
+  const incoming = new Map(all.map((item) => [item.id, [] as Link[]]));
+  const outgoing = new Map(all.map((item) => [item.id, [] as Link[]]));
   links = links.filter((link) => byId.has(link.from) && byId.has(link.to));
   for (const link of links) {
     incoming.get(link.to)!.push(link);
@@ -181,12 +209,18 @@ export function projectView(
   for (const list of [...incoming.values(), ...outgoing.values()])
     list.sort((a, b) => weight(b) - weight(a));
   if (level === 'Component' || level === 'Container' || level === 'Code')
-    items.sort((a, b) => degree(b.id) - degree(a.id));
+    items.sort(
+      (a, b) =>
+        Number(!!b.symbols) - Number(!!a.symbols) ||
+        degree(b.id) - degree(a.id) ||
+        outgoing.get(b.id)!.length - outgoing.get(a.id)!.length ||
+        (b.symbols ?? 0) - (a.symbols ?? 0),
+    );
   return { items, links, incoming, outgoing, byId };
 }
 export type View = ReturnType<typeof projectView>;
 
-// Diagram edges stay scoped to the current module. File questions also
+// Call edges include direct peers. File questions also
 // include the cross-module imports recorded by the merge reviewer.
 export function selectionLinks(view: View, item: Item, map: BrowserMap) {
   const incoming = new Set(view.incoming.get(item.id)?.map((e) => e.from));

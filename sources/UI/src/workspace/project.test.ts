@@ -35,6 +35,35 @@ function scan(
   );
 }
 describe('repository-wide map', () => {
+  it('matches emitted JS paths without guessing among local candidates', () => {
+    const links = (...targets: string[]) => {
+      const m = scan([
+        source('a/use.ts', '../b/data.js'),
+        ...targets.map((p) => source(p)),
+      ]);
+      return m.relationships.components.map((e) => e.evidence?.target_file);
+    };
+    expect(links('b/data.ts')).toEqual(['b/data.ts']);
+    expect(links('b/data.tsx')).toEqual(['b/data.tsx']);
+    expect(links('b/data.ts', 'b/data.js')).toEqual(['b/data.js']);
+    expect(links('b/data.ts', 'b/data.tsx')).toEqual([]);
+    expect(links('b/data/index.ts')).toEqual([]);
+    expect(isTest('src/test-d/ky.ts')).toBe(true);
+  });
+  it('prefers Python sibling modules, falling back to package attributes', () => {
+    const user = source('a/mod/file.py');
+    user.imports = [
+      { id: '..utils', fallback: '..', line: 1 },
+      { id: '..attr', fallback: '..', line: 2 },
+    ];
+    const m = scan([user, source('a/utils.py'), source('a/__init__.py')]);
+    const files = m.components.flatMap((c) => c.files!);
+    const targets = m.components.flatMap(
+      (c) => c.imports?.map(([, i]) => c.files![i]) ?? [],
+    );
+    targets.push(...m.cross_imports.map(([, i]) => files[i]));
+    expect(targets.sort()).toEqual(['a/__init__.py', 'a/utils.py']);
+  });
   it('retains the final file and counts each directed import once', () => {
     const files = Array.from({ length: 600 }, (_, i) =>
       source('src/app/f' + i + '.ts'),
@@ -105,6 +134,60 @@ describe('repository-wide map', () => {
     expect(m.containers).toHaveLength(0);
     expect(m.source_groups).toHaveLength(1);
   });
+  it('does not invent links across Go packages, receivers or duplicate declarations', () => {
+    const file = (
+      path: string,
+      goPackage: string,
+      name: string,
+      receiver?: string,
+    ): Source => ({
+      ...source(path),
+      language: 'go',
+      symbols: [
+        {
+          language: 'go',
+          kind: 'function',
+          line: 1,
+          source: path,
+          name,
+          goPackage,
+          receiver,
+          calls: [],
+        },
+      ],
+    });
+    const main = file('cmd/main.go', 'main', 'run', 'server');
+    main.symbols[0].calls = [
+      { name: 'read', line: 3, receiver: 'server' },
+      'write',
+      'send',
+      'save',
+      'ping',
+    ];
+    const map = scan([
+      main,
+      file('cmd/api.go', 'main', 'read', 'server'),
+      file('cmd/db.go', 'main', 'read', 'store'),
+      file('cmd/send.go', 'other', 'send'),
+      file('other/commands.go', 'main', 'write'),
+      file('cmd/a.go', 'main', 'save'),
+      file('cmd/b.go', 'main', 'save'),
+      file('cmd/health.go', 'main', 'ping', 'db'),
+    ]);
+    expect(map.relationships.components).toMatchObject([
+      {
+        from: 'cmd/main',
+        to: 'cmd/api',
+        label: 'calls',
+        evidence: {
+          source_file: 'cmd/main.go',
+          line: 3,
+          target_file: 'cmd/api.go',
+        },
+      },
+    ]);
+    expect(map.cross_imports).toEqual([]);
+  });
   it('reserves code symbols for a single component and records their local calls', () => {
     const file = source('checkout.py');
     file.symbols = ['submit', 'charge'].map((name, i) => ({
@@ -115,11 +198,15 @@ describe('repository-wide map', () => {
       line: i + 1,
       calls: i ? [] : ['charge'],
     }));
-    const m = scan([file, source('mailer.py')]);
+    const other = source('mailer.py');
+    other.symbols = [{ ...file.symbols[1], source: other.path }];
+    const m = scan([file, other]);
     expect(m.components.map((c) => c.name)).toEqual(['checkout', 'mailer']);
     const code = projectView('Code', m, [], 'checkout', 'checkout');
     expect(code.items.map((n) => n.name)).toEqual(['submit', 'charge']);
-    expect(code.links).toMatchObject([{ from: 'submit', to: 'charge' }]);
+    expect(code.links).toMatchObject([
+      { from: 'submit', to: code.items[1].id },
+    ]);
     expect(m.relationships.components).toEqual([]);
   });
   it('keeps actors, browser, server, database and implementation in distinct scopes', () => {
@@ -184,8 +271,9 @@ describe('repository-wide map', () => {
       { from: 'web', to: 'checkout' },
       { from: 'checkout', to: 'PostgreSQL' },
     ]);
-    expect(visible('Component', 'web')).toEqual(['web/ui']);
-    expect(visible('Component', 'checkout')).toEqual(['admin', 'server']);
+    expect(visible('Component', 'web')).toEqual(['ui.ts']);
+    expect(projectView('Component', m, [], 'web').items[0].id).toBe('web/ui');
+    expect(visible('Component', 'checkout')).toEqual(['admin.ts', 'server.py']);
   });
   it('resolves absolute imports in Python applications and standalone scripts', () => {
     const files = [
@@ -234,10 +322,30 @@ describe('repository-wide map', () => {
       source('src/app/server.py'),
       source('static/admin/index.ts'),
     ];
+    files[1].symbols = [
+      {
+        source: files[1].path,
+        kind: 'function',
+        language: 'typescript',
+        line: 1,
+        name: 'render',
+        calls: [],
+      },
+    ];
     const m = projectMap(
       'example/tool',
       files,
-      new Map(),
+      new Map([
+        [
+          'src/app',
+          {
+            name: 'api',
+            technology: 'Python',
+            description: 'web',
+            container_type: 'service',
+          },
+        ],
+      ]),
       new Map(),
       [],
       new Map(),
@@ -252,11 +360,11 @@ describe('repository-wide map', () => {
       },
       factsFor('src/app/server.py', "ROOT_URLCONF = 'routes'"),
     );
-    expect(m.containers.map((u) => u.name)).toEqual(['tool']);
+    expect(m.containers.map((u) => u.name)).toEqual(['api']);
     expect(
       m.components.find((c) => c.source_file === 'static/admin/index.ts')
         ?.container,
-    ).not.toBe('tool');
+    ).toBe(m.source_groups[0].name);
     expect(m.source_groups).toHaveLength(1);
   });
   it('distinguishes a browser entry point from shared render helpers', () => {

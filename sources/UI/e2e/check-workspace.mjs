@@ -68,6 +68,14 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
   await expect(page.getByTestId('system-context')).toBeVisible();
   await button('Explore containers').click();
   await expect(page.getByTestId('system-boundary')).toBeVisible();
+  await page.getByTestId('map-node').filter({ hasText: 'cache' }).click();
+  const review = page.waitForEvent('download');
+  await button('Download dependency review').click();
+  const brief = await readFile(await (await review).path(), 'utf8');
+  expect(brief).toContain('[ ] shop → cache · depends_on');
+  expect(brief).toContain('compose.yaml L4');
+  expect(brief).not.toContain('private-code-marker');
+  expect(brief).not.toContain('excluded-marker');
   await page.getByTestId('map-node').filter({ hasText: 'shop' }).click();
   await button('Explore components').click();
   await button('Explore code').click();
@@ -80,7 +88,9 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
   await page
     .getByRole('button', { name: 'What calls this?', exact: true })
     .click();
-  await expect(page.getByText('receipt is used by submit.')).toBeVisible();
+  await expect(
+    page.getByText('Incoming links to receipt from submit.'),
+  ).toBeVisible();
   await button('Back').click();
   await expect(button('Component')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByLabel('Container scope')).toHaveValue('shop');
@@ -103,6 +113,47 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
   await page.reload();
   await expect(page.getByText('No repositories queued')).toBeVisible();
   expect(unexpected).toEqual([]);
+});
+
+test('file evidence follows emitted JS paths, CommonJS expressions and deferred Python imports', async (t) => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  if (local) await serveBuild(page);
+  await page.goto(new URL('/workspace', base).href);
+  await page.getByRole('tab', { name: 'Local Folder' }).click();
+  const buffer = Buffer.from(
+    zipSync({
+      'app/src/entry.ts': strToU8("export {run} from './run.js';"),
+      'app/src/run.ts': strToU8('export function run() {}'),
+      'app/lib/index.js': strToU8("module.exports = require('./task').exec;"),
+      'app/lib/task.js': strToU8('exports.exec = () => {};'),
+      'app/pkg/__init__.py': strToU8(''),
+      'app/pkg/main.py': strToU8(
+        'def load():\n    from . import job as helper\n    return helper\n',
+      ),
+      'app/pkg/job.py': strToU8('def run(): pass\n'),
+    }),
+  );
+  await page
+    .locator('input[accept*="zip"]')
+    .setInputFiles({ name: 'app.zip', mimeType: 'application/zip', buffer });
+  await page.getByRole('button', { name: /^Extract/ }).click();
+  const downloading = page.waitForEvent('download');
+  await page.getByTitle('Download C4 JSON for MCP').click({ timeout: 15000 });
+  const data = JSON.parse(
+    await readFile(await (await downloading).path(), 'utf8'),
+  );
+  const all = data.components.flatMap((c) => c.files);
+  const localEdges = data.components.flatMap((c) =>
+    (c.imports ?? []).map(([a, b, n]) => [c.files[a], c.files[b], n]),
+  );
+  const cross = data.cross_imports.map(([a, b, n]) => [all[a], all[b], n]);
+  expect([...localEdges, ...cross].sort()).toEqual([
+    ['lib/index.js', 'lib/task.js', 1],
+    ['pkg/main.py', 'pkg/job.py', 2],
+    ['src/entry.ts', 'src/run.ts', 1],
+  ]);
 });
 
 test('cancelling the public archive request returns the queue to idle', async (t) => {
@@ -257,4 +308,90 @@ test('malformed tab history does not prevent a new scan', async (t) => {
   );
   await page.goto(new URL('/workspace', base).href);
   await expect(page.getByText('No repositories queued')).toBeVisible();
+});
+
+test('a pinned multi-service scan keeps scope and follows calls across Go files', async (t) => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  if (local) await serveBuild(page);
+  const sha = 'a'.repeat(40);
+  const repo = 'https://github.com/acme/shop';
+  const files = {
+    'shop/README.md': strToU8(
+      '# Shop\nUsers can browse products, add them to the cart and purchase them.',
+    ),
+    'shop/compose.yaml': strToU8(
+      'services:\n  frontend:\n    build: ./web\n    depends_on: [catalog]\n  catalog:\n    build: ./catalog\n',
+    ),
+    'shop/web/go.mod': strToU8('module example.org/web\n'),
+    'shop/web/handlers.go': strToU8(
+      'package main\nimport price "example.org/web/money"\ntype server struct{}\nfunc (s *server) home(cb func(price int)) {\n s.products()\n price.Sum()\n}\nfunc other(price server) { price.Sum() }\nfunc local() { price := server{}; price.Sum() }\nfunc localType(v any) { switch price := v.(type) { case server: price.Sum() } }\nfunc (server) Sum() {}\n',
+    ),
+    'shop/web/rpc.go': strToU8(
+      'package main\nfunc (s *server) products() {}\n',
+    ),
+    'shop/web/money/math.go': strToU8('package money\nfunc Sum() {}\n'),
+    'shop/catalog/main.go': strToU8('package main\nfunc products() {}\n'),
+  };
+  for (let i = 0; i < 34; i++)
+    files['shop/tools/tool' + i + '.py'] = strToU8('pass\n');
+  let revision = 'b'.repeat(40);
+  await page.route('**/api/github?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('repo')).toBe('acme/shop');
+    expect(params.get('revision')).toBe(sha);
+    // GitHub records the commit as the archive's end-of-directory comment.
+    const zip = Buffer.from(zipSync(files));
+    zip.writeUInt16LE(revision.length, zip.length - 2);
+    await route.fulfill({
+      contentType: 'application/zip',
+      body: Buffer.concat([zip, Buffer.from(revision)]),
+    });
+  });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const title = page.locator('.arch-inspector-title h2');
+  await page.goto(new URL('/workspace', base).href);
+  await page.getByLabel('Repository URL').fill(repo + '/tree/' + sha);
+  await button('Add').click();
+  await page.getByRole('button', { name: /^Extract/ }).click();
+  await expect(page.getByTestId('repo-row')).toContainText(
+    'could not be verified',
+  );
+  revision = sha;
+  await page.getByRole('button', { name: /^(Extract|Rescan|Retry)/ }).click();
+  await page.getByRole('link', { name: 'Open architecture map' }).click();
+  await expect(page.getByTestId('system-context')).toContainText('Shopper');
+  await button('Component').click();
+  await expect(page.getByLabel('Container scope')).toHaveValue('frontend');
+  await expect(title).toHaveText('handlers.go');
+  await expect(page.getByTestId('map-summary')).toContainText(
+    '3 components · 2 connections',
+  );
+  await button('Explore code').click();
+  await expect(title).toHaveText('home');
+  await button('calls products rpc.go').click();
+  await expect(title).toHaveText('products');
+  await expect(page.getByRole('link', { name: /rpc.go L2/ })).toHaveAttribute(
+    'href',
+    repo + '/blob/' + sha + '/web/rpc.go#L2',
+  );
+  await expect(button('called by home handlers.go')).toBeVisible();
+  await button('Back').click();
+  await expect(title).toHaveText('home');
+  await button('calls Sum math.go').click();
+  await expect(title).toHaveText('Sum');
+  await expect(page.getByTestId('map-summary')).toContainText(
+    '1 symbol · 1 connection',
+  );
+  await page.getByLabel('Container scope').selectOption('catalog');
+  await expect(button('Code')).toHaveAttribute('aria-pressed', 'true');
+  await expect(title).toHaveText('products');
+  await button('Component').click();
+  await expect(title).toHaveText('main.go');
+  await button('Container').click();
+  await expect(title).toHaveText('catalog');
+  await button('Portfolio').click();
+  await button('frontend').click();
+  await expect(title).toHaveText('frontend');
 });

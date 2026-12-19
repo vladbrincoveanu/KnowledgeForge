@@ -68,6 +68,27 @@ def index_map(snapshot: Record) -> dict[str, dict[str, Record]]:
             if src and dst and dst["name"] not in src["outgoing"]:
                 src["outgoing"].append(dst["name"])
                 dst["incoming"].append(src["name"])
+            if view != "Container" or not src or not dst:
+                continue
+            evidence = link.get("evidence")
+            if not isinstance(evidence, dict):
+                continue
+            file, line = evidence.get("source_file"), evidence.get("line")
+            if not isinstance(file, str) or type(line) is not int or line < 1:
+                continue
+            citation = {
+                "from": src["name"],
+                "to": dst["name"],
+                "label": link.get("label", ""),
+                "source_file": file,
+                "line": line,
+            }
+            profiles = link.get("source_profiles")
+            if isinstance(profiles, list) and all(isinstance(p, str) for p in profiles):
+                citation["source_profiles"] = profiles
+            src.setdefault("connection_evidence", []).append(citation)
+            if src is not dst:
+                dst.setdefault("connection_evidence", []).append(citation)
     # File paths must retain Git's case sensitivity. Qualify symbols by path.
     code: dict[str, Record] = {}
     views["Code"] = code
@@ -89,18 +110,21 @@ def index_map(snapshot: Record) -> dict[str, dict[str, Record]]:
             add_code(
                 component["name"], path, path, "Source file in " + component["name"]
             )
-        symbols = {}
         for symbol in component.get("symbols", []):
             symbol_path = symbol["source_file"]
             name = symbol_path + "#" + symbol["name"]
-            symbols[symbol["name"]] = name
             add_code(
                 component["name"], name, symbol_path, symbol.get("description", "")
             )
+
+    # A Go call can point into a later module. Build both endpoints first.
+    for component in snapshot.get("components", []):
         for call in component.get("calls", []):
-            source = symbols.get(call["from"])
-            target = symbols.get(call["to"])
-            if source and target:
+            evidence = call.get("evidence") or {}
+            path = evidence.get("source_file", component["source_file"])
+            source = path + "#" + call["from"]
+            target = evidence.get("target_file", path) + "#" + call["to"]
+            if source in code and target in code:
                 code[source]["outgoing"].append(target)
                 code[target]["incoming"].append(source)
     for source, target, _ in file_edges(snapshot):

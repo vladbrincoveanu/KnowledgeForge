@@ -228,6 +228,76 @@
     background: #f7faff radial-gradient(#ceddf5 1px, transparent 1.2px)
       center/18px 18px;
   }
+  .arch-portfolio {
+    overflow: auto;
+    gap: 20px;
+    padding: clamp(16px, 3vw, 40px);
+    article {
+      width: min(840px, 100%);
+      margin: 0 auto;
+      background: white;
+      border: 1px solid #c9d8ee;
+      border-radius: 12px;
+      box-shadow: 0 3px 6px #2951910b;
+      overflow: hidden;
+      flex: none;
+    }
+    article > button {
+      text-align: left;
+      justify-content: flex-start;
+      padding: 22px;
+      gap: 16px;
+      width: 100%;
+      svg {
+        color: var(--blue);
+      }
+      svg:last-child {
+        margin-left: auto;
+      }
+      strong {
+        font-size: clamp(16px, 1.5vw, 22px);
+        overflow-wrap: anywhere;
+      }
+      small {
+        display: block;
+        margin-top: 5px;
+      }
+      &:hover {
+        background: var(--pale);
+      }
+    }
+  }
+  .arch-siblings {
+    background: white;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    padding: 14px 20px;
+    border-top: 1px solid var(--line);
+    max-height: 28%;
+    overflow: auto;
+    span {
+      color: var(--muted);
+      font-size: 13px;
+      margin-right: 6px;
+    }
+    button {
+      background: var(--pale);
+      color: #204498;
+      border-radius: 6px;
+      min-height: 30px;
+      padding: 4px 10px;
+      font-size: 13px;
+      overflow-wrap: anywhere;
+      &:hover {
+        background: #dae7ff;
+      }
+    }
+  }
+  .arch-portfolio .arch-siblings {
+    max-height: none;
+  }
   .arch-canvas {
     display: flex;
     flex: 1;
@@ -335,7 +405,9 @@
     overflow: hidden;
   }
   .arch-tile strong {
-    font-size: clamp(16px, 1.42vw, 22px);
+    font-size: clamp(15px, 1.25vw, 19px);
+    white-space: normal;
+    overflow-wrap: anywhere;
     font-weight: 600;
     letter-spacing: -0.025em;
     line-height: 1.3;
@@ -442,6 +514,16 @@
   .arch-chat-log p {
     line-height: 1.62;
     font-size: 15px;
+  }
+  .arch-review {
+    margin-top: 12px;
+    min-height: 36px;
+    color: var(--blue);
+    text-align: left;
+    font-size: 14px;
+  }
+  .arch-review:hover {
+    text-decoration: underline;
   }
   .arch-primary {
     width: 100%;

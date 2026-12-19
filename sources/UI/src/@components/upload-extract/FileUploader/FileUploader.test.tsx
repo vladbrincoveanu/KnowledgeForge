@@ -78,6 +78,11 @@ describe("FileUploader (refactored — input only)", () => {
   it("Add with invalid URL shows notification and does not add", () => {
     const { getApi } = renderWithProvider();
     const input = screen.getByPlaceholderText(/github\.com\/owner\/repo/i);
+    fireEvent.change(input, {
+      target: { value: REPO_A + "/tree/" + "a".repeat(40) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/i }));
+    expect(getApi().repos).toHaveLength(0);
     fireEvent.change(input, { target: { value: "garbage" } });
     fireEvent.click(screen.getByRole("button", { name: /^Add$/i }));
     expect(getApi().repos).toHaveLength(0);

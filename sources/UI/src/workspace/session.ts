@@ -1,4 +1,4 @@
-import { publicRepo, type BrowserMap } from './map';
+import { publicSource, type BrowserMap } from './map';
 
 interface Scan {
   id: string;
@@ -74,7 +74,9 @@ export function getMap(id?: string) {
 export function listMaps() {
   return current().map(({ map, id, repo, at, url }) => ({
     task_id: id,
-    repo_name: repo,
+    repo_name: publicSource(url ?? '')?.revision
+      ? repo + ' @ ' + map.metadata.coverage?.revision?.slice(0, 8)
+      : repo,
     system_name: map.system_context.name,
     completed_at: at,
     container_names: map.containers.map((item) => item.name),
@@ -85,18 +87,23 @@ export function listMaps() {
     components_count: map.components.length,
     url: url ?? repo,
     summary:
-      map.c4_model_version === '1.1' && map.metadata.coverage?.archive_files
+      map.metadata.coverage?.indexed_symbols !== undefined
         ? map.metadata.scan_summary
         : 'Previous scan · Rescan for updated coverage',
   }));
 }
 export function saveMapFile(id: string) {
   const map = getMap(id);
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(
-    new Blob([JSON.stringify(map, null, 2)], { type: 'application/json' }),
+  downloadFile(
+    map.system_context.name + '-c4.json',
+    JSON.stringify(map, null, 2),
+    'application/json',
   );
-  a.download = map.system_context.name.replace(/[^\w.-]/g, '-') + '-c4.json';
+}
+export function downloadFile(name: string, data: string, type: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data], { type }));
+  a.download = name.replace(/[^\w.-]/g, '-');
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -106,10 +113,14 @@ export async function scanInTab(
   signal: AbortSignal,
   progress: (value: number, message?: string) => void,
 ) {
-  const repo = archive ? url.slice(0, -1) : publicRepo(url);
+  const { repo, revision } = archive
+    ? { repo: url.slice(0, -1), revision: undefined }
+    : (publicSource(url) ?? {});
   if (!repo) throw Error('Enter a public GitHub repository URL.');
   if (!archive) {
-    const res = await fetch('/api/github?repo=' + encodeURIComponent(repo), {
+    const query = new URLSearchParams({ repo });
+    if (revision) query.set('revision', revision);
+    const res = await fetch('/api/github?' + query, {
       signal,
       credentials: 'omit',
     });
@@ -170,10 +181,14 @@ export async function scanInTab(
       worker.postMessage({ archive, repo });
     });
     signal.throwIfAborted();
+    if (revision && map.metadata.coverage?.revision !== revision)
+      throw Error(
+        'The downloaded archive could not be verified against the requested commit. Retry the scan.',
+      );
     const id = crypto.randomUUID();
     const saved = save([
       { id, repo, url, map, at: new Date().toISOString() },
-      ...current().filter((scan) => scan.repo !== repo),
+      ...current().filter((scan) => scan.url !== url),
     ]);
     return { map, id, saved };
   } finally {

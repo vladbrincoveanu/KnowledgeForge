@@ -12,7 +12,9 @@ rebuild them with the current scanner.
 
 - **Public GitHub** streams the full public ZIP through the existing GitHub
   endpoint. No GitHub credentials are required. The browser reads the snapshot
-  revision from the ZIP and can link evidence back to that commit.
+  revision from the ZIP and links evidence back to that commit. Paste a URL
+  ending in `/tree/<40-character commit SHA>` to pin the scan. A revision mismatch stops
+  the scan before saving.
 - **Local Folder** keeps private source on the device. Both paths use the same
   browser worker. Limits are 150 MiB per archive, 100,000 ZIP entries, 4 MiB
   per source file and 256 MiB of included content. The coverage control shows
@@ -20,23 +22,31 @@ rebuild them with the current scanner.
   minified bundles, secrets named .env and unsupported extensions are excluded.
 - **Scope** covers all eligible files within those limits. The scanner parses
   test and fixture files separately from application code. It groups larger
-  projects by source directory. Small projects expose symbols with unambiguous
-  same-file calls. Static Python and JS/TS imports, a set of recognized client
-  libraries and Compose declarations provide connection evidence. Inferred
-  boundaries and client imports cannot confirm deployment or traffic.
+  applications by source directory. For scopes of up to 32 files, the Code
+  view can index up to 200 declarations per file, 2,400 per scan, and the
+  first 100 call sites per function. Generated protobuf stubs stay at file
+  level. Go calls can link files in a package and locally imported functions
+  within a service. These are static matches, without type checking. If a
+  local binding shadows an import name anywhere in a Go function, the scanner
+  omits calls through that import for the entire function, even outside the
+  block that declares the binding.
+  Static Python and JS/TS imports, a set of recognized client
+  libraries and deployment declarations provide connection evidence. Imports
+  can include deferred and type-only references. Neither imports nor deployment
+  settings confirm traffic.
 - **C4 views** follow the [C4 model](https://c4model.com/diagrams).
   Portfolio lists saved repositories. Context puts one inferred software
   system alongside people and connected systems with supporting evidence.
   Container shows candidate applications and data stores. Component narrows
   to modules in one application. Code lists the selected module's files and
-  internal imports, or symbols and local calls for small projects.
+  internal imports, or symbols and direct calls for single-file modules.
   A source-only group can be explored even when no runtime was identified.
   One repository is treated as one system. Confirm business responsibilities,
   deployment boundaries and actual traffic with the project owners.
 - **Evidence** distinguishes configured connections, inferred connections
   and source imports. A client library alone does not demonstrate a network
   call. Data lists the entire current scope when the diagram pages through
-  neighbors. Code uses a file list for larger projects.
+  neighbors. Code uses a file list for larger scopes.
 - **Chat** uses the graph for direct questions. For other questions it can use
   an already available on-device browser model. Model answers are labeled.
 - **History** lives in the tab's session storage. Clear All removes the saved
@@ -49,6 +59,29 @@ The root Vercel project serves the presentation. Its ignored build step skips
 workspace-only commits, including changes to the review jobs.
 To check a release, run `node e2e/check-workspace.mjs https://knowledge-forge-workspace.vercel.app`
 from `sources/UI` with Chrome installed.
+
+## Review a shared service before a rollout
+
+In a fresh scan, open **Explore containers**. Search for a service, select it
+and choose **Download dependency review**. The local text file lists direct
+incoming links, the revision if available, the declaring service and the
+reference location. Shared Compose defaults can put several references on
+the same line. Read the corresponding service declaration to verify the merge.
+The local MCP tool `inspect_node` returns the same link citations in
+`connection_evidence` when available. Keep paths and service names private.
+
+- Compose `depends_on` expresses startup order. The review includes services
+  across profiles and identifies literal profile restrictions on each source.
+  Verify active profiles and overrides for the rollout.
+- Plain manifests immediately under `k8s`, `kubernetes` or
+  `kubernetes-manifests` can link a literal container address to a Service
+  whose selector matches one Deployment, StatefulSet or DaemonSet in the same
+  directory and namespace. Only environment keys ending in `_ADDR`, `_HOST`,
+  `_URL` or `_ENDPOINT` are considered. No templates, ConfigMap substitution,
+  secrets, overlays or cluster queries are evaluated.
+- Root deployments take precedence over nested examples, with Compose preferred
+  at the same level. Source folders matched by name are estimates. Check
+  missing links manually, especially for other repositories or shared settings.
 
 ## Run the workspace locally
 

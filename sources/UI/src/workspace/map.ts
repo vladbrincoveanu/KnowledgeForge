@@ -1,5 +1,6 @@
 export interface Coverage {
   revision?: string;
+  indexed_symbols?: number;
   eligible_sources: number;
   test_files: number;
   archive_files: number;
@@ -39,7 +40,12 @@ export interface SymbolInfo {
   source: string;
   line: number;
   language: string;
-  calls: string[];
+  goPackage?: string;
+  receiver?: string;
+  calls: (
+    | string
+    | { name: string; line: number; receiver?: string; folder?: string }
+  )[];
   kind: string;
 }
 export interface Unit {
@@ -52,6 +58,8 @@ export interface Unit {
   container_type: string;
 }
 export type Link = {
+  // Empty means no Compose profile restriction. Absent means unknown or inapplicable.
+  source_profiles?: string[];
   from: string;
   to: string;
   label: string;
@@ -60,15 +68,18 @@ export type Link = {
 };
 export const hosted = import.meta.env.MODE === 'workspace';
 
-export function publicRepo(url: string) {
+export function publicSource(url: string) {
   const match =
-    /^https:\/\/github\.com\/([\w-]{1,39}\/[\w.-]{1,100})\/?$/i.exec(
+    /^https:\/\/github\.com\/([\w-]{1,39}\/[\w.-]{1,100})(?:\/tree\/([0-9a-f]{40}))?\/?$/i.exec(
       url.trim(),
     );
   const repo = match?.[1].replace(/\.git$/i, '');
   return repo && !/^\.+$/.test(repo.split('/')[1]) && !repo.endsWith('/')
-    ? repo
+    ? { repo, revision: match?.[2]?.toLowerCase() }
     : null;
+}
+export function publicRepo(url: string) {
+  return publicSource(url)?.repo ?? null;
 }
 
 export function buildMap(
@@ -80,6 +91,7 @@ export function buildMap(
   scanned: number,
   skipped: number,
   coverage?: Coverage,
+  fileOwners?: ReadonlyMap<string, string>,
 ) {
   const name = repo.split('/').pop()!;
   const fallback: Unit = {
@@ -89,6 +101,8 @@ export function buildMap(
     container_type: 'inferred',
   };
   const owner = (path: string) => {
+    const assigned = fileOwners?.get(path);
+    if (assigned) return assigned;
     const dir = path.split('/').slice(0, -1);
     while (dir.length) {
       const match = units.get(dir.join('/'));
@@ -111,23 +125,64 @@ export function buildMap(
     if (!byName.has(sym.name)) byName.set(sym.name, []);
     byName.get(sym.name)!.push(sym);
   }
+  // Match free functions and receiver methods inside a Go package.
+  // For a qualified call require an explicit local go.mod import and
+  // a unique exported function in the imported directory.
+  const key = (
+    symbol: SymbolInfo,
+    name: string,
+    receiver?: string,
+    folder?: string,
+  ) =>
+    JSON.stringify([
+      folder ?? symbol.source.slice(0, symbol.source.lastIndexOf('/') + 1),
+      folder !== undefined ? null : symbol.goPackage,
+      receiver,
+      name,
+    ]);
+  const definitions = new Map<string, SymbolInfo | null>();
+  const local = (path: string, name: string) => JSON.stringify([path, name]);
+  const register = (id: string, sym: SymbolInfo) =>
+    definitions.set(id, definitions.has(id) ? null : sym);
+  for (const sym of symbols) {
+    if (sym.language !== 'go') register(local(sym.source, sym.name), sym);
+    if (!sym.goPackage || sym.kind !== 'function') continue;
+    register(key(sym, sym.name, sym.receiver), sym);
+    if (!sym.receiver && /^[A-Z]/.test(sym.name))
+      register(
+        key(
+          sym,
+          sym.name,
+          undefined,
+          sym.source.slice(0, sym.source.lastIndexOf('/') + 1),
+        ),
+        sym,
+      );
+  }
   const scores = new Map<SymbolInfo, number>();
-  const calls = new Map<SymbolInfo, Set<SymbolInfo>>();
+  const calls = new Map<SymbolInfo, Map<SymbolInfo, number>>();
   for (const item of symbols) {
-    for (const call of new Set(item.calls)) {
-      const possible = byName.get(call);
-      if (
-        !possible ||
-        possible.length !== 1 ||
-        possible[0] === item ||
-        possible[0].source !== item.source
-      )
-        continue;
-      const to = possible[0];
-      if (!calls.has(item)) calls.set(item, new Set());
-      calls.get(item)!.add(to);
-      for (const sym of [item, to]) scores.set(sym, (scores.get(sym) || 0) + 1);
+    const targets = new Map<SymbolInfo, number>();
+    for (const call of item.calls) {
+      const site =
+        typeof call === 'string'
+          ? {
+              name: call,
+              line: item.line,
+              receiver: undefined,
+              folder: undefined,
+            }
+          : call;
+      const to = definitions.get(
+        item.goPackage
+          ? key(item, site.name, site.receiver, site.folder)
+          : local(item.source, site.name),
+      );
+      if (!to || to === item || targets.has(to)) continue;
+      targets.set(to, site.line);
+      for (const sym of [item, to]) scores.set(sym, (scores.get(sym) ?? 0) + 1);
     }
+    if (targets.size) calls.set(item, targets);
   }
   const chosen = new Map<SymbolInfo, string>();
   const components: Module[] = [];
@@ -155,7 +210,7 @@ export function buildMap(
   }
   const relations: Link[] = [];
   for (const [item, targets] of calls)
-    for (const target of targets) {
+    for (const [target, line] of targets) {
       const from = chosen.get(item),
         to = chosen.get(target);
       if (from && to && owner(item.source) === owner(target.source))
@@ -163,7 +218,11 @@ export function buildMap(
           from,
           to,
           label: 'calls',
-          evidence: { source_file: item.source, line: item.line },
+          evidence: {
+            source_file: item.source,
+            line,
+            target_file: target.source,
+          },
           description: from + ' calls ' + to + ' in ' + item.source + '.',
         });
     }

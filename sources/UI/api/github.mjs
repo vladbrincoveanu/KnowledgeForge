@@ -8,8 +8,14 @@ export default async function github(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const fail = (status, message) => res.status(status).json({ message });
   if (req.method !== 'GET') return fail(405, 'Use GET.');
-  const repo =
-    new URL(req.url, 'https://localhost').searchParams.get('repo') || '';
+  const params = new URL(req.url, 'https://localhost').searchParams;
+  const repo = params.get('repo') || '';
+  const revision = params.get('revision');
+  if (
+    revision !== null &&
+    (!/^[\da-f]{40}$/i.test(revision) || params.getAll('revision').length !== 1)
+  )
+    return fail(400, 'Enter a full commit SHA.');
   if (
     !/^[\w-]{1,39}\/[\w.-]{1,100}$/.test(repo) ||
     /^\.+$/.test(repo.split('/')[1])
@@ -24,7 +30,7 @@ export default async function github(req, res) {
   res.once('close', () => controller.abort());
   try {
     const upstream = await fetch(
-      'https://codeload.github.com/' + repo + '/zip/HEAD',
+      'https://codeload.github.com/' + repo + '/zip/' + (revision ?? 'HEAD'),
       {
         redirect: 'error',
         signal,

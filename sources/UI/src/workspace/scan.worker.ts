@@ -12,16 +12,16 @@ import language8 from '@vscode/tree-sitter-wasm/wasm/tree-sitter-ruby.wasm?url';
 import language9 from '@vscode/tree-sitter-wasm/wasm/tree-sitter-cpp.wasm?url';
 import language10 from '@vscode/tree-sitter-wasm/wasm/tree-sitter-c-sharp.wasm?url';
 import { unzipSync } from 'fflate';
-import { parse } from 'yaml';
-import type { Coverage, SymbolInfo, Unit, Link } from './map';
+import { deployments } from './deployments';
+import type { Coverage, SymbolInfo } from './map';
 import {
   archiveLimit,
   isTest,
   fileLimit,
   scanLimit,
   includePath,
+  kubernetes,
   manifests,
-  compose,
   isCode,
 } from './sourceFiles';
 import { factsFor, type Fact } from './evidence';
@@ -63,9 +63,65 @@ const callForms = [
   'invocation_expression',
   'new_expression',
 ];
-function extract(node: Node, file: string, language: string) {
+function goContext(node: Node, file: string, modules: Map<string, string>) {
+  const dir = file.split('/').slice(0, -1);
+  while (dir.length && !modules.has(dir.join('/'))) dir.pop();
+  const root = dir.join('/');
+  const module = modules.get(root);
+  const goPackage = node
+    .descendantsOfType('package_clause')[0]
+    ?.namedChild(0)?.text;
+  const qualifiers = new Map<string, string>();
+  if (module) {
+    for (const spec of node.descendantsOfType('import_spec')) {
+      const path = spec?.childForFieldName('path')?.text.slice(1, -1);
+      if (!path?.startsWith(module + '/')) continue;
+      const alias =
+        spec?.childForFieldName('name')?.text ?? path.split('/').pop()!;
+      qualifiers.set(
+        alias,
+        (root ? root + '/' : '') + path.slice(module.length + 1) + '/',
+      );
+    }
+  }
+  return { goPackage, qualifiers };
+}
+
+// Imported names can be shadowed inside a Go function. Only link
+// selectors for which the qualifier is unambiguous in this function.
+function goBindings(item: Node) {
+  const names = new Set<string>();
+  for (const decl of item.descendantsOfType([
+    'parameter_declaration',
+    'variadic_parameter_declaration',
+    'var_spec',
+    'const_spec',
+    'short_var_declaration',
+    'range_clause',
+    'receive_statement',
+    'type_switch_statement',
+  ])) {
+    if (!decl || decl.parent?.parent?.type === 'function_type') continue;
+    const left =
+      decl.childForFieldName('left') ?? decl.childForFieldName('alias');
+    for (const id of left?.namedChildren ?? decl.childrenForFieldName('name')) {
+      if (id?.type === 'identifier') names.add(id.text);
+    }
+  }
+  return names;
+}
+
+function extract(
+  node: Node,
+  file: string,
+  language: string,
+  modules: Map<string, string>,
+) {
   const result: SymbolInfo[] = [];
+  const go = language === 'go' ? goContext(node, file, modules) : undefined;
+  const goPackage = go?.goPackage;
   for (const item of node.descendantsOfType(definitions)) {
+    if (result.length >= 200) break;
     if (!item) continue;
     const label =
       item.type === 'arrow_function'
@@ -78,17 +134,41 @@ function extract(node: Node, file: string, language: string) {
     const kind = /class|struct|interface|type_spec/.test(item.type)
       ? 'class'
       : 'function';
-    const calls = new Set<string>();
+    const param =
+      goPackage && item.type === 'method_declaration'
+        ? item.childForFieldName('receiver')?.namedChild(0)
+        : undefined;
+    const variable = param?.childForFieldName('name')?.text;
+    const receiver = param?.childForFieldName('type')?.text.replace(/^\*/, '');
+    const calls: SymbolInfo['calls'] = [];
     if (kind === 'function') {
+      const bindings = go?.qualifiers.size ? goBindings(item) : undefined;
       for (const call of item.descendantsOfType(callForms)) {
         const target =
           call?.childForFieldName('function') ??
           call?.childForFieldName('name') ??
           call?.childForFieldName('constructor') ??
           call?.childForFieldName('method');
-        if (!target) continue;
+        if (!target || !call) continue;
+        const line = call.startPosition.row + 1;
         if (target.type === 'identifier' && target.text.length <= 100)
-          calls.add(target.text);
+          calls.push({ name: target.text, line });
+        else if (go && target.type === 'selector_expression') {
+          const operand = target.childForFieldName('operand');
+          const name = target.childForFieldName('field')?.text;
+          if (!name || name.length > 100 || operand?.type !== 'identifier')
+            continue;
+          const folder = go.qualifiers.get(operand.text);
+          if (variable === operand.text && receiver)
+            calls.push({ name, line, receiver });
+          else if (
+            folder &&
+            !bindings?.has(operand.text) &&
+            /^[A-Z]/.test(name)
+          )
+            calls.push({ name, line, folder });
+        }
+        if (calls.length >= 100) break;
       }
     }
     result.push({
@@ -97,7 +177,9 @@ function extract(node: Node, file: string, language: string) {
       language,
       source: file,
       line: item.startPosition.row + 1,
-      calls: [...calls],
+      calls,
+      goPackage,
+      receiver,
     });
   }
   return result;
@@ -105,41 +187,40 @@ function extract(node: Node, file: string, language: string) {
 
 function imports(node: Node, language: string) {
   const found: Source['imports'] = [];
-  for (const item of node.namedChildren) {
+  const python = language === 'python';
+  if (!python && !['javascript', 'typescript', 'tsx'].includes(language))
+    return found;
+  const items = node.descendantsOfType(
+    python
+      ? ['import_from_statement', 'import_statement']
+      : ['import_statement', 'export_statement', 'call_expression'],
+  );
+  for (const item of items) {
     if (!item) continue;
     const line = item.startPosition.row + 1;
-    if (language === 'python') {
-      if (item.type === 'import_from_statement') {
-        const id = item.childForFieldName('module_name')?.text;
-        if (id) found.push({ id, line });
-      } else if (item.type === 'import_statement') {
-        for (const entry of item.namedChildren) {
-          if (!entry) continue;
-          const id = entry.childForFieldName('name')?.text ?? entry.text;
-          if (/^[\w.]+$/.test(id)) found.push({ id, line });
-        }
+    if (python) {
+      const module = item.childForFieldName('module_name')?.text;
+      if (module && !/^\.+$/.test(module)) {
+        found.push({ id: module, line });
+        continue;
       }
-    } else if (
-      item.type === 'import_statement' ||
-      item.type === 'export_statement'
-    ) {
+      // "from . import util" may refer to a sibling module, or an
+      // attribute exported by the package initializer.
+      for (const entry of item.childrenForFieldName('name')) {
+        if (!entry) continue;
+        const name = entry.childForFieldName('name')?.text ?? entry.text;
+        if (/^[\w.]+$/.test(name))
+          found.push({ id: (module ?? '') + name, line, fallback: module });
+      }
+    } else if (item.type === 'call_expression') {
+      const fn = item.childForFieldName('function');
+      if (fn?.type !== 'identifier' || fn.text !== 'require') continue;
+      const arg = item.childForFieldName('arguments')?.namedChild(0);
+      if (arg?.type === 'string')
+        found.push({ id: arg.text.slice(1, -1), line });
+    } else {
       const id = item.childForFieldName('source')?.text.slice(1, -1);
       if (id) found.push({ id, line });
-    } else if (
-      item.type === 'lexical_declaration' ||
-      item.type === 'variable_declaration'
-    ) {
-      for (const variable of item.namedChildren) {
-        const value = variable?.childForFieldName('value');
-        if (
-          value?.type === 'call_expression' &&
-          value.childForFieldName('function')?.text === 'require'
-        ) {
-          const arg = value.childForFieldName('arguments')?.namedChild(0);
-          if (arg?.type === 'string')
-            found.push({ id: arg.text.slice(1, -1), line });
-        }
-      }
     }
   }
   return found;
@@ -177,7 +258,14 @@ function unpack(bytes: Uint8Array, coverage: Coverage) {
   });
   const keys = Object.keys(files);
   const prefix = keys[0]?.split('/')[0] + '/';
-  const trim = keys.every((key) => key.startsWith(prefix)) ? prefix.length : 0;
+  // A raw ZIP containing just k8s/*.yaml has no repository wrapper.
+  const trim = keys.every(
+    (key) =>
+      key.startsWith(prefix) &&
+      (!kubernetes.test(key) || kubernetes.test(key.slice(prefix.length))),
+  )
+    ? prefix.length
+    : 0;
   const entries = new Map<string, Uint8Array>();
   for (const key of keys) entries.set(key.slice(trim), files[key]);
   return entries;
@@ -218,11 +306,10 @@ async function analyze(repo: string, archive: Blob) {
     );
   }
   const facts: Fact[] = [];
-  const roots = new Map<string, Unit>(),
-    declared = new Map<string, Unit>();
+  const { roots, units: declared, links: deps } = deployments(files, coverage);
   const aliases = new Map<string, string>();
   const workspaceLinks = new Map<string, string>();
-  const deps: Link[] = [];
+  const goModules = new Map<string, string>();
   const sources: string[] = [];
   const project = repo.split('/').pop()!;
   // A package can be a library. Only promote an independent entry point,
@@ -242,6 +329,10 @@ async function analyze(repo: string, archive: Blob) {
     if (manifests.has(base)) {
       const technology = manifests.get(base)!;
       if (base === 'Dockerfile') continue;
+      if (base === 'go.mod') {
+        const path = /^module\s+([^\s"]+)/m.exec(decoder.decode(data))?.[1];
+        if (path) goModules.set(dir, path);
+      }
       let runtime = /^(pom.xml|build.gradle|go.mod|Cargo.toml)$/.test(base);
       let role: string | undefined;
       if (
@@ -280,7 +371,7 @@ async function analyze(repo: string, archive: Blob) {
       if (dir && !runtime) continue;
       if (
         !roots.has(dir) ||
-        (roots.get(dir)?.container_type !== 'service' &&
+        (!declared.has(roots.get(dir)!.name) &&
           roots.get(dir)?.technology === 'Node.js')
       )
         roots.set(dir, {
@@ -291,76 +382,6 @@ async function analyze(repo: string, archive: Blob) {
           role,
           evidence: { source_file: path, line: 1 },
         });
-    } else if (compose.test(base)) {
-      try {
-        const config = parse(decoder.decode(data), {
-          maxAliasCount: 10,
-          logLevel: 'silent',
-        });
-        for (const [name, value] of Object.entries(config?.services || {})) {
-          if (!value || typeof value !== 'object') continue;
-          const service = value as {
-            image?: string;
-            build?: string | { context?: string };
-            depends_on?: string[] | Record<string, unknown>;
-          };
-          const engine =
-            typeof service.image === 'string'
-              ? service.image.split('/').pop()?.split(/[:@]/)[0]?.toLowerCase()
-              : '';
-          const store = new Map([
-            ['postgres', 'PostgreSQL'],
-            ['redis', 'Redis'],
-            ['mysql', 'MySQL'],
-            ['mongo', 'MongoDB'],
-            ['mariadb', 'MariaDB'],
-            ['elasticsearch', 'Elasticsearch'],
-          ]).get(engine || '');
-          const unit = {
-            name,
-            technology: store || 'Docker Compose',
-            description: 'Declared in ' + path + '.',
-            container_type: store ? 'store' : 'service',
-            role: store
-              ? store === 'Redis'
-                ? 'Key-value store'
-                : 'Database'
-              : 'Compose service',
-            evidence: { source_file: path, line: 1 },
-          };
-          declared.set(name, unit);
-          const build =
-            typeof service.build === 'string'
-              ? service.build
-              : service.build?.context;
-          if (typeof build === 'string') {
-            const root = [dir, build]
-              .join('/')
-              .split('/')
-              .filter((p) => p && p !== '.')
-              .join('/');
-            roots.set(root, unit);
-          }
-          const depends = service.depends_on ?? [];
-          for (const target of Array.isArray(depends)
-            ? depends
-            : Object.keys(depends)) {
-            if (
-              typeof target === 'string' &&
-              Object.hasOwn(config.services, target)
-            )
-              deps.push({
-                from: name,
-                to: target,
-                label: 'depends_on',
-                description:
-                  name + ' depends on ' + target + ' in ' + path + '.',
-              });
-          }
-        }
-      } catch {
-        coverage.skipped_manifests++;
-      }
     }
   }
   for (const [alias, key] of workspaceLinks) {
@@ -374,7 +395,8 @@ async function analyze(repo: string, archive: Blob) {
   const parsers = new Map<string, Parser>();
   const result: Source[] = [];
   let scanned = 0;
-  const granular = sources.filter((p) => !isTest(p)).length <= 30;
+  // Bound the detailed index independently of the source/import scan.
+  let symbolBudget = 2400;
   let last = 0;
   for (const file of sources) {
     const language = isCode(file);
@@ -396,18 +418,19 @@ async function analyze(repo: string, archive: Blob) {
         if (isTest(file)) coverage.test_files++;
         else {
           facts.push(...factsFor(file, text));
-          const symbols = granular
-            ? extract(tree.rootNode, file, language)
-            : [];
-          if (granular && !symbols.length)
-            symbols.push({
-              name: file,
-              kind: 'module',
-              language,
-              source: file,
-              line: 1,
-              calls: [],
-            });
+          const generated =
+            /(?:\.pb\.go|_pb2(?:_grpc)?\.py)$/i.test(file) ||
+            /Code generated .*DO NOT EDIT|generated by the protocol buffer compiler/i.test(
+              text.slice(0, 500),
+            );
+          const symbols =
+            !generated && symbolBudget > 0
+              ? extract(tree.rootNode, file, language, goModules).slice(
+                  0,
+                  symbolBudget,
+                )
+              : [];
+          symbolBudget -= symbols.length;
           result.push({
             path: file,
             language,
