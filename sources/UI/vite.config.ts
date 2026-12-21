@@ -27,7 +27,9 @@ export default defineConfig(({ mode }) => {
           if (mode === 'workspace') {
             return html.replace(/<script>[^]*?<\/script>/g, '')
               .replace(/<link rel="canonical"[^>]+>/, '<meta name="robots" content="noindex,nofollow">')
-              .replace(/<title>.*?<\/title>/, '<title>Workspace · KnowledgeForge</title>');
+              .replace(/<title>.*?<\/title>/, '<title>Workspace · KnowledgeForge</title>')
+              // Only Vercel serves this script, so other builds leave it out.
+              .replace('</head>', process.env.VERCEL ? '<script defer src="/_vercel/insights/script.js"></script></head>' : '</head>');
           }
           const markup = renderToString(createElement(LandingPage));
           return html.replace('<div id="root"></div>', () => `<div id="root">${markup}</div>`);

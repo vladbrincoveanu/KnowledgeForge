@@ -27,9 +27,14 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
   const context = await browser.newContext();
   if (local) await serveBuild(context);
   const unexpected = [];
+  const views = [];
   await context.route('**/*', (route) => {
     const req = route.request();
     const address = new URL(req.url());
+    if (!local && address.href === base.origin + '/_vercel/insights/view') {
+      views.push(req.postData());
+      return route.fulfill();
+    }
     if (
       req.method() !== 'GET' ||
       address.origin !== base.origin ||
@@ -113,6 +118,9 @@ test('a local archive stays in its own tab and yields a queryable map', async (t
   await page.reload();
   await expect(page.getByText('No repositories queued')).toBeVisible();
   expect(unexpected).toEqual([]);
+  // Page views may name the page, never the scanned project.
+  if (!local) expect(views.length).toBeGreaterThan(0);
+  expect(views.join()).not.toMatch(/shop|cache|receipt|marker/);
 });
 
 test('file evidence follows emitted JS paths, CommonJS expressions and deferred Python imports', async (t) => {

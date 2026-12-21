@@ -55,6 +55,8 @@ rebuild them with the current scanner.
 
 The hosted project builds from `sources/UI` with `npm run build:workspace`.
 It is independent of the homepage, presentation and local FastAPI server.
+Vercel Web Analytics counts its page views. It gets the page address, not the
+scanned code or maps.
 The root Vercel project serves the presentation. Its ignored build step skips
 workspace-only commits, including changes to the review jobs.
 To check a release, run `node e2e/check-workspace.mjs https://knowledge-forge-workspace.vercel.app`
