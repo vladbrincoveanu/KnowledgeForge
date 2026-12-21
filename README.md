@@ -5,7 +5,7 @@
 ## Try the hosted workspace
 
 Open [KnowledgeForge Workspace](https://knowledge-forge-workspace.vercel.app/workspace).
-Choose **Use an example repository**, **Add**, then **Extract**. Open the map
+Choose **Use an example repository** or a trending one, **Add**, then **Extract**. Open the map
 and follow **Explore containers → Explore components → Explore code**.
 Use **Back** to return to the previous selection. Rescan older maps to
 rebuild them with the current scanner.

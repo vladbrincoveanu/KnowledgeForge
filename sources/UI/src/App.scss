@@ -710,6 +710,14 @@
       text-decoration: underline;
       text-underline-offset: 4px;
     }
+    .trending {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 20px;
+      margin: 0 0 12px;
+      padding: 0;
+      list-style: none;
+    }
   }
   .repo-item__message {
     white-space: normal;

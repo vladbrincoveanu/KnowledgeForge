@@ -170,6 +170,10 @@ test('cancelling the public archive request returns the queue to idle', async (t
     await route.abort().catch(() => {});
   });
   await page.goto(new URL('/workspace', base).href);
+  await page.getByRole('button', { name: 'superplanehq/superplane' }).click();
+  await expect(page.getByLabel('Repository URL')).toHaveValue(
+    'https://github.com/superplanehq/superplane',
+  );
   await page.getByText('Use an example repository').click();
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await page.getByRole('button', { name: /^Extract/ }).click();
