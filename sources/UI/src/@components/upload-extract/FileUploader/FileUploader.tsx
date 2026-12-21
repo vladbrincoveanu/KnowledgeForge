@@ -5,6 +5,16 @@ import { hosted } from "@/workspace/map";
 import "./FileUploader.scss";
 import FolderDropZone from "./FolderDropZone";
 
+// Hand-picked from GitHub's weekly trending pages. Scan each one before adding it.
+const TRENDING_WEEK = "December 21, 2026";
+const TRENDING = [
+  "NousResearch/hermes-agent",
+  "heygen-com/hyperframes",
+  "langbot-app/LangBot",
+  "superplanehq/superplane",
+  "abhinavxd/libredesk",
+];
+
 interface FileUploaderProps {
   showNotification: (
     message: string,
@@ -119,6 +129,20 @@ const FileUploader: React.FC<FileUploaderProps> = ({ showNotification }) => {
               >
                 Use an example repository
               </button>
+              <p id="trending">Trending on GitHub, week of {TRENDING_WEEK}</p>
+              <ul className="trending" aria-labelledby="trending">
+                {TRENDING.map((repo) => (
+                  <li key={repo}>
+                    <button
+                      className="work-link"
+                      type="button"
+                      onClick={() => setInputUrl("https://github.com/" + repo)}
+                    >
+                      {repo}
+                    </button>
+                  </li>
+                ))}
+              </ul>
               <p>
                 Scan all supported source files in archives up to 150 MB.
                 For private code, use Local Folder. Files stay in this tab.
